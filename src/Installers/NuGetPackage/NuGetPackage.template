@@ -13,11 +13,11 @@
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <readme>docs\README.md</readme>
     <description>Runtime components for the Reko decompiler toolchain.</description>
-    <releaseNotes>Reko now requires .NET 8.</releaseNotes>
+    <releaseNotes>Reko now requires .NET 10.</releaseNotes>
     <copyright>Copyright (C) 1999-2026 John Källén</copyright>
     <tags>decompiler disassembler</tags>
     <dependencies>
-      <group targetFramework="net8.0" />
+      <group targetFramework="net10.0" />
     </dependencies>
 
     <!-- Copy Reko metadata into output directory -->

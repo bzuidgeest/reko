@@ -7,7 +7,7 @@
     <RootNamespace>Reko.Environments.Trs80</RootNamespace>
     <AssemblyName>Reko.Environments.Trs80</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Configurations>Debug;Release</Configurations>
   </PropertyGroup>
   <ItemGroup>

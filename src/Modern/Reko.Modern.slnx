@@ -1,0 +1,22 @@
+<Solution>
+  <Folder Name="/Avalonia/">
+    <Project Path="Avalonia/Reko.Modern.Avalonia.csproj" />
+  </Folder>
+  <Folder Name="/Client/">
+    <Project Path="Client/Reko.Modern.Client.csproj" />
+  </Folder>
+  <Folder Name="/Host/">
+    <Project Path="Host/Reko.Modern.Host.csproj" />
+  </Folder>
+  <Folder Name="/Mcp/">
+    <Project Path="Mcp/Reko.Modern.Mcp.csproj" />
+  </Folder>
+  <Folder Name="/Protocol/">
+    <Project Path="Protocol/Reko.Modern.Protocol.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="Tests/Reko.Modern.Tests.csproj" />
+  </Folder>
+  <Project Path="../Core/Core.csproj" />
+  <Project Path="../Decompiler/Decompiler.csproj" />
+</Solution>

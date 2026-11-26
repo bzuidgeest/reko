@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Protocol/Reko.Modern.Protocol.csproj" />
+    <PackageReference Include="NetMQ" Version="4.0.4.5" />
+  </ItemGroup>
+</Project>

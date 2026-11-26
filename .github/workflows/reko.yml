@@ -28,16 +28,17 @@ jobs:
             build_config: Release
     steps:
     - uses: actions/checkout@v4
-    - name: Setup .NET 8
+    - name: Setup .NET 10
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: |
-          8.0.x
+          10.0.x
     - name: Install dependencies
       shell: bash
       run: |
         if [ "$RUNNER_OS" == "Linux" ]; then
-          sudo apt-get install libcapstone-dev
+          sudo apt-get update
+          sudo apt-get install -y libcapstone-dev
         elif [ "$RUNNER_OS" == "macOS" ]; then
           brew install capstone pkg-config
         fi
@@ -78,4 +79,4 @@ jobs:
           bin/CmdLine-*.zip
           bin/*.msi
           bin/*.nupkg
-          src/BuildTargets/build/run_regressions/regression.log
+          src/BuildTargets/build/run_regressions/x64/Release/regression.log

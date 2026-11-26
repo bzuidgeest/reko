@@ -10,9 +10,9 @@ project(Reko NONE)
 enable_testing()
 
 # set main framework
-set(REKO_LIB_FRAMEWORK "net8.0")
-set(REKO_EXE_FRAMEWORK "net8.0")
-set(REKO_WINFORMS_EXE_FRAMEWORK "net8.0-windows")
+set(REKO_LIB_FRAMEWORK "net10.0")
+set(REKO_EXE_FRAMEWORK "net10.0")
+set(REKO_WINFORMS_EXE_FRAMEWORK "net10.0-windows")
 
 if(WIN32)
 	set(REKO_COMPILER "Visual Studio 18 2026")

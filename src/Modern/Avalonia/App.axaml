@@ -1,0 +1,71 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Reko.Modern.Avalonia"
+             xmlns:protocol="using:Reko.Modern.Protocol"
+             x:Class="Reko.Modern.Avalonia.App"
+             RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <FluentTheme />
+    <DockFluentTheme />
+    <Style Selector="TextBox.code">
+      <Setter Property="FontFamily" Value="monospace" />
+      <Setter Property="FontSize" Value="14" />
+    </Style>
+  </Application.Styles>
+  <Application.DataTemplates>
+    <DataTemplate DataType="{x:Type vm:ProjectTool}" x:DataType="vm:ProjectTool">
+      <Grid RowDefinitions="Auto,*" Margin="8">
+        <TextBlock Text="Host sessions" Margin="4,0,0,8" />
+        <ListBox Grid.Row="1" ItemsSource="{Binding Workspace.Sessions}"
+                 IsEnabled="{Binding !Workspace.IsBusy}"
+                 SelectedItem="{Binding Workspace.SelectedSession}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="protocol:SessionInfo">
+              <StackPanel Margin="2,4">
+                <TextBlock Text="{Binding InputPath}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Id}" Opacity="0.5" FontSize="10" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:ProceduresTool}" x:DataType="vm:ProceduresTool">
+      <ListBox ItemsSource="{Binding Workspace.Procedures}" Margin="8">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="protocol:ProcedureInfo">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Text="{Binding Address}" FontFamily="monospace" Opacity="0.6" />
+              <TextBlock Text="{Binding Name}" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:DiagnosticsTool}" x:DataType="vm:DiagnosticsTool">
+      <ListBox ItemsSource="{Binding Workspace.Diagnostics}" Margin="8">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="protocol:DiagnosticInfo">
+            <Grid ColumnDefinitions="80,150,*" Margin="2,3">
+              <TextBlock Text="{Binding Severity}" />
+              <TextBlock Grid.Column="1" Text="{Binding Location}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Grid.Column="2" Text="{Binding Message}" TextWrapping="Wrap" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:OutputTool}" x:DataType="vm:OutputTool">
+      <TextBox Classes="code" Text="{Binding Workspace.Activity}" IsReadOnly="True"
+               AcceptsReturn="True" TextWrapping="NoWrap"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto"
+               ScrollViewer.VerticalScrollBarVisibility="Auto" />
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:SourceDocument}" x:DataType="vm:SourceDocument">
+      <TextBox Classes="code" Text="{Binding Text}" IsReadOnly="True"
+               AcceptsReturn="True" TextWrapping="NoWrap"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto"
+               ScrollViewer.VerticalScrollBarVisibility="Auto" />
+    </DataTemplate>
+  </Application.DataTemplates>
+</Application>

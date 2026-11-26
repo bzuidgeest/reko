@@ -54,7 +54,7 @@ below.
 ## Installing Reko
 
 The following prerequisite software must be installed on your machine first:
-* .NET 9.0 (https://www.microsoft.com/net/download/dotnet-framework-runtime)
+* [.NET 10.0 runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) (Desktop Runtime for the Windows Forms UI)
 
 Download an appropriate installer and run it on the target machine.
 
@@ -80,7 +80,7 @@ spare time, so adjust your response-time expectations accordingly.
 
 To build reko, start by cloning https://github.com/uxmal/reko. You
 can use an IDE or the command line to build the solution file
-`Reko-decompiler.slnx`. Reko requires the [.NET 9.0 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/9.0)
+`Reko-decompiler.slnx`. Reko requires the [.NET 10.0 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 to compile. If you are an IDE user, use a recent version of Visual Studio 2026.
 If you wish to build using the command line, use the command
 
@@ -88,6 +88,13 @@ If you wish to build using the command line, use the command
 dotnet msbuild -p:Platform={platform} -p:Configuration={config} -v:m -t:build_solution -m ./src/BuildTargets/BuildTargets.csproj
 ```
 Replace `{config}` with either `Debug` or `Release`, and `{platform}` with `x64`, `x86`, or `ARM64`.
+
+On Unix, run `./build.sh` from the repository root to build `UnixRelease` for `x64`.
+Additional MSBuild arguments can be passed to the script, for example:
+
+```sh
+./build.sh -p:Configuration=Debug -p:Platform=ARM64
+```
 
 **Note**: please let us know if you still are not able to compile,
 so we can help you fix the issue.
@@ -134,6 +141,12 @@ as user interfaces. The subdirectory `WindowsDecompiler` contains
 the GUI client for the Windows Forms user interface. The subdirectory
 `AvaloniaShell` contains the GUI client for the cross-platform [Avalonia](https://avaloniaui.net/)
 user interface (still under construction). `CmdLine` is a command line driver.
+
+The new [process-hosted frontend](src/Modern/README.md) is developed separately
+under `src/Modern`: a headless NetMQ host, an MCP adapter, and a fresh docked
+Avalonia UI inspired by Windows Forms. See its build and launch instructions
+and the [architecture plan](doc/netmq-architecture-plan.md). The existing
+drivers remain available.
 
 ## Recent versions
 

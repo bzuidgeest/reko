@@ -9,8 +9,8 @@ by the PreBuild.targets file.
     <IsMac>$([MSBuild]::IsOSPlatform(OSX))</IsMac>
     <UnixDllExt Condition="$(IsMac)">dylib</UnixDllExt>
     <UnixDllExt Condition="!$(IsMac)">so</UnixDllExt>
-    <!-- Use this for assemblies that are targetting the  .NET Standard profile -->
-    <StandardOutputDir>$(Configuration)\net8.0</StandardOutputDir>
+    <!-- Output directory for platform-neutral .NET assemblies -->
+    <StandardOutputDir>$(Configuration)\net10.0</StandardOutputDir>
   </PropertyGroup>
   
   <ItemGroup>

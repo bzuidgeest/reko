@@ -4,10 +4,12 @@
     <ProjectGuid>{197A1FBD-B56C-4CB4-93DE-B908D63E52BA}</ProjectGuid>
     <OutputType>WinExe</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Preserve existing designer serialization behavior during the .NET 10 migration. -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <AppDesignerFolder>Properties</AppDesignerFolder>
     <RootNamespace>Reko.WindowsItp</RootNamespace>
     <AssemblyName>Reko.WindowsItp</AssemblyName>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <Configurations>Debug;Release</Configurations>
   </PropertyGroup>

@@ -75,10 +75,10 @@ def generate_missing_vars(mpVars, mpSpec):
 def validate_vars(vars):
     filesMissing = False
     for (k, v) in vars.items():
-        v = v.replace('$TargetDir$', 'bin/Debug/net8.0')
-        v = v.replace('$TargetFwkDir$', 'bin/Debug/net8.0')
-        v = v.replace('$TargetFwk472Dir$', 'bin/Debug/net8.0')
-        v = v.replace('$TargetDir_x64$', 'bin/x64/Debug/net8.0')
+        v = v.replace('$TargetDir$', 'bin/Debug/net10.0')
+        v = v.replace('$TargetFwkDir$', 'bin/Debug/net10.0')
+        v = v.replace('$TargetFwk472Dir$', 'bin/Debug/net10.0')
+        v = v.replace('$TargetDir_x64$', 'bin/x64/Debug/net10.0')
         v = v.replace('$Configuration$', 'Debug')
         if v[-1] == '/':
             if not os.path.isdir(v):
@@ -96,10 +96,10 @@ def validate_vars(vars):
 def expand_vars(vars):
     result = {}
     for k,v in vars.items():
-        v = v.replace('$TargetDir$', 'bin/$Configuration$/net8.0')
-        v = v.replace('$TargetFwkDir$', 'bin/$Configuration$/net8.0')
-        v = v.replace('$TargetFwk472Dir$', 'bin/$Configuration$/net8.0')
-        v = v.replace('$TargetDir_x64$', 'bin/x64/$Configuration$/net8.0')
+        v = v.replace('$TargetDir$', 'bin/$Configuration$/net10.0')
+        v = v.replace('$TargetFwkDir$', 'bin/$Configuration$/net10.0')
+        v = v.replace('$TargetFwk472Dir$', 'bin/$Configuration$/net10.0')
+        v = v.replace('$TargetDir_x64$', 'bin/x64/$Configuration$/net10.0')
         result[k] = v
     return result
 
@@ -209,7 +209,7 @@ def render_nuspec_line(attrs, vars):
     if 'nuget_target' in attrs:
         source = interpolate(attrs['Source'], vars)
         target = attrs['nuget_target']
-        target = target.replace('f:', 'lib\\netstandard2.0')
+        target = target.replace('f:', 'lib\\net10.0')
         target = target.replace('c:', 'contentFiles/any/any/reko')
         target = target.replace('i:', 'images\\')
         line = '<file src="%s" target="%s" />\n' % (source, target)
