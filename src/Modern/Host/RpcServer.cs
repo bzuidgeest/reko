@@ -32,6 +32,11 @@ public sealed class RpcServer
 
     private void Run(CancellationToken cancellation)
     {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        using var monitor = new CancellationTokenSource();
+        var workerFault = sessions.WorkerCompletion.ContinueWith(_ => stop.Cancel(),
+            monitor.Token, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
         var pending = new ConcurrentDictionary<Task, byte>();
         using var socket = new RouterSocket();
         using var replies = new NetMQQueue<Reply>();
@@ -59,21 +64,29 @@ public sealed class RpcServer
                     Console.Error.WriteLine("Rejected a request with an invalid frame count.");
                     return;
                 }
-                var task = HandleAsync(message[0].ToByteArray(), message[1].ConvertToString(), replies, cancellation);
+                var task = HandleAsync(message[0].ToByteArray(), message[1].ConvertToString(), replies, stop.Token);
                 pending[task] = 0;
                 _ = task.ContinueWith(completed => pending.TryRemove(completed, out _),
                     CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             };
-            using var registration = cancellation.Register(poller.StopAsync);
+            using var registration = stop.Token.Register(poller.StopAsync);
             ready.TrySetResult();
-            if (!cancellation.IsCancellationRequested)
+            if (!stop.IsCancellationRequested)
                 poller.Run();
             Task.WhenAll(pending.Keys).GetAwaiter().GetResult();
+            if (sessions.WorkerCompletion.IsFaulted)
+                sessions.WorkerCompletion.GetAwaiter().GetResult();
         }
         catch (Exception exception)
         {
             ready.TrySetException(exception);
             throw;
+        }
+        finally
+        {
+            monitor.Cancel();
+            try { workerFault.GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) when (monitor.IsCancellationRequested) { }
         }
     }
 
@@ -96,14 +109,22 @@ public sealed class RpcServer
                 throw new RequestException("InvalidRequest", "A nonempty request ID is required.");
             object result = request.Method switch
             {
-                "host.info" => new HostInfo(WireProtocol.Version, runtime.DirectoryPath),
+                "host.info" => new HostInfo(WireProtocol.Version, runtime.DirectoryPath, sessions.InstanceId),
+                "host.formats" => await sessions.GetFormatsAsync().WaitAsync(cancellation),
+                "state.snapshot" => sessions.GetState(),
+                "state.changes" => await sessions.GetChangesAsync(Read<ChangeRequest>(request), cancellation),
                 "sessions.list" => sessions.ListSessions(),
-                "sessions.open" => await sessions.OpenAsync(Read<OpenBinaryRequest>(request).Path).WaitAsync(cancellation),
+                "sessions.open" => await sessions.OpenAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
                 "sessions.get" => sessions.GetSession(Read<SessionRequest>(request).SessionId),
                 "jobs.start" => sessions.Start(Read<SessionRequest>(request).SessionId),
                 "jobs.get" => sessions.GetJob(Read<JobRequest>(request).JobId),
                 "jobs.cancel" => sessions.Cancel(Read<JobRequest>(request).JobId),
                 "procedures.list" => sessions.GetProcedures(Read<ProcedureRequest>(request)),
+                "procedures.get" => await sessions.GetProcedureAsync(Read<ProcedureDetailRequest>(request)).WaitAsync(cancellation),
+                "procedures.rename" => await sessions.RenameProcedureAsync(Read<RenameProcedureRequest>(request)).WaitAsync(cancellation),
+                "memory.map" => await sessions.GetMemoryMapAsync(Read<ProgramRequest>(request)).WaitAsync(cancellation),
+                "memory.read" => await sessions.ReadMemoryAsync(Read<MemoryRequest>(request)).WaitAsync(cancellation),
+                "disassembly.read" => await sessions.GetDisassemblyAsync(Read<DisassemblyRequest>(request)).WaitAsync(cancellation),
                 "outputs.list" => sessions.ListOutputs(Read<SessionRequest>(request).SessionId),
                 "outputs.read" => sessions.GetOutput(Read<OutputRequest>(request)),
                 _ => throw new RequestException("UnknownMethod", "The requested method is not supported.")

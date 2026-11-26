@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using NetMQ;
 using NetMQ.Sockets;
@@ -27,6 +28,24 @@ public sealed class HostClient
 
     public Task<HostInfo> GetHostInfoAsync(CancellationToken token = default) =>
         CallAsync<HostInfo>("host.info", new { }, token);
+    public Task<FormatCatalog> GetFormatsAsync(CancellationToken token = default) =>
+        CallAsync<FormatCatalog>("host.formats", new { }, token);
+    public Task<StateSnapshot> GetStateAsync(CancellationToken token = default) =>
+        CallAsync<StateSnapshot>("state.snapshot", new { }, token);
+    public Task<ChangeBatch> GetChangesAsync(ChangeRequest request, CancellationToken token = default) =>
+        CallAsync<ChangeBatch>("state.changes", request, token);
+    public Task<SessionInfo> OpenRawAsync(string path, RawImageOptions options, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.open", new OpenBinaryRequest(path, options), token);
+    public Task<SessionInfo> RenameProcedureAsync(RenameProcedureRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("procedures.rename", request, token);
+    public Task<ProcedureDetail> GetProcedureAsync(ProcedureDetailRequest request, CancellationToken token = default) =>
+        CallAsync<ProcedureDetail>("procedures.get", request, token);
+    public Task<MemoryRegionInfo[]> GetMemoryMapAsync(Guid sessionId, Guid programId, CancellationToken token = default) =>
+        CallAsync<MemoryRegionInfo[]>("memory.map", new ProgramRequest(sessionId, programId), token);
+    public Task<MemoryChunk> ReadMemoryAsync(MemoryRequest request, CancellationToken token = default) =>
+        CallAsync<MemoryChunk>("memory.read", request, token);
+    public Task<DisassemblyPage> GetDisassemblyAsync(DisassemblyRequest request, CancellationToken token = default) =>
+        CallAsync<DisassemblyPage>("disassembly.read", request, token);
     public Task<SessionInfo[]> ListSessionsAsync(CancellationToken token = default) =>
         CallAsync<SessionInfo[]>("sessions.list", new { }, token);
     public Task<SessionInfo> OpenBinaryAsync(string path, CancellationToken token = default) =>
@@ -46,6 +65,48 @@ public sealed class HostClient
     public Task<OutputChunk> GetOutputAsync(Guid sessionId, Guid outputId, int offset = 0,
         int count = WireProtocol.MaximumChunkLength, CancellationToken token = default) =>
         CallAsync<OutputChunk>("outputs.read", new OutputRequest(sessionId, outputId, offset, count), token);
+
+    public async IAsyncEnumerable<HostStateUpdate> WatchStateAsync(
+        [EnumeratorCancellation] CancellationToken cancellation = default)
+    {
+        StateSnapshot? state = null;
+        var delay = 250;
+        while (!cancellation.IsCancellationRequested)
+        {
+            string? error = null;
+            StateSnapshot? update = null;
+            try
+            {
+                if (state is null)
+                    update = await GetStateAsync(cancellation);
+                else
+                {
+                    var wait = (int) Math.Clamp(timeout.TotalMilliseconds / 2, 0, 1000);
+                    var batch = await GetChangesAsync(new(state.InstanceId, state.Sequence, WaitMilliseconds: wait), cancellation);
+                    if (batch.RequiresSnapshot || batch.Changes.Count > 0)
+                        update = await GetStateAsync(cancellation);
+                }
+                delay = 250;
+            }
+            catch (Exception exception) when (exception is TimeoutException or NetMQException
+                || exception is HostException { Code: "HostStopping" })
+            {
+                error = exception.Message;
+                state = null;
+            }
+            if (error is not null)
+            {
+                yield return new(null, error);
+                await Task.Delay(delay, cancellation);
+                delay = Math.Min(delay * 2, 5000);
+            }
+            else if (update is not null)
+            {
+                state = update;
+                yield return new(update, null);
+            }
+        }
+    }
 
     public async Task<JobInfo> WaitForJobAsync(Guid jobId, CancellationToken token = default)
     {

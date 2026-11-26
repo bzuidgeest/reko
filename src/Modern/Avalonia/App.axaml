@@ -14,7 +14,7 @@
   </Application.Styles>
   <Application.DataTemplates>
     <DataTemplate DataType="{x:Type vm:ProjectTool}" x:DataType="vm:ProjectTool">
-      <Grid RowDefinitions="Auto,*" Margin="8">
+      <Grid RowDefinitions="Auto,*,Auto,*,Auto" Margin="8">
         <TextBlock Text="Host sessions" Margin="4,0,0,8" />
         <ListBox Grid.Row="1" ItemsSource="{Binding Workspace.Sessions}"
                  IsEnabled="{Binding !Workspace.IsBusy}"
@@ -28,10 +28,20 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
+        <TextBlock Grid.Row="2" Text="Output documents" Margin="4,8" />
+        <ListBox Grid.Row="3" ItemsSource="{Binding Workspace.Outputs}" SelectedItem="{Binding Workspace.SelectedOutput}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="protocol:OutputInfo">
+              <TextBlock Text="{Binding Name}" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <Button Grid.Row="4" Content="Open document" Command="{Binding Workspace.OpenOutputCommand}" Margin="0,8,0,0" />
       </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:ProceduresTool}" x:DataType="vm:ProceduresTool">
-      <ListBox ItemsSource="{Binding Workspace.Procedures}" Margin="8">
+      <Grid RowDefinitions="*,Auto,Auto,Auto" Margin="8">
+      <ListBox ItemsSource="{Binding Workspace.Procedures}" SelectedItem="{Binding Workspace.SelectedProcedure}">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="protocol:ProcedureInfo">
             <StackPanel Orientation="Horizontal" Spacing="12">
@@ -41,6 +51,40 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4" Margin="0,8">
+        <Button Content="Open source" Command="{Binding Workspace.OpenProcedureCommand}" />
+        <Button Content="More" Command="{Binding Workspace.MoreProceduresCommand}" />
+      </StackPanel>
+      <TextBox Grid.Row="2" Text="{Binding Workspace.RenameText}" PlaceholderText="Procedure name" />
+      <Button Grid.Row="3" Content="Rename (revision checked)" Command="{Binding Workspace.RenameCommand}" Margin="0,8,0,0" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:MemoryTool}" x:DataType="vm:MemoryTool">
+      <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="8">
+        <ComboBox ItemsSource="{Binding Workspace.SelectedSession.Programs}" SelectedItem="{Binding Workspace.SelectedProgram}"
+                  HorizontalAlignment="Stretch">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="protocol:ProgramInfo"><TextBlock Text="{Binding Name}" /></DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <Button Grid.Row="1" Content="Load memory map" Command="{Binding Workspace.MemoryMapCommand}" Margin="0,8" />
+        <ListBox Grid.Row="2" ItemsSource="{Binding Workspace.MemoryRegions}" SelectedItem="{Binding Workspace.SelectedRegion}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="protocol:MemoryRegionInfo">
+              <StackPanel>
+                <TextBlock Text="{Binding Name}" />
+                <TextBlock Text="{Binding Address}" FontFamily="monospace" />
+                <TextBlock Text="{Binding Access}" Opacity="0.6" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBox Grid.Row="3" Text="{Binding Workspace.Address}" PlaceholderText="Architecture-specific address" Margin="0,8" />
+        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="4">
+          <Button Content="Memory" Command="{Binding Workspace.MemoryCommand}" />
+          <Button Content="Disassembly" Command="{Binding Workspace.DisassemblyCommand}" />
+        </StackPanel>
+      </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:DiagnosticsTool}" x:DataType="vm:DiagnosticsTool">
       <ListBox ItemsSource="{Binding Workspace.Diagnostics}" Margin="8">
@@ -62,10 +106,13 @@
                ScrollViewer.VerticalScrollBarVisibility="Auto" />
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:SourceDocument}" x:DataType="vm:SourceDocument">
+      <Grid RowDefinitions="*,Auto">
       <TextBox Classes="code" Text="{Binding Text}" IsReadOnly="True"
                AcceptsReturn="True" TextWrapping="NoWrap"
                ScrollViewer.HorizontalScrollBarVisibility="Auto"
                ScrollViewer.VerticalScrollBarVisibility="Auto" />
+      <Button Grid.Row="1" Content="Load next page" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" Margin="8" />
+      </Grid>
     </DataTemplate>
   </Application.DataTemplates>
 </Application>

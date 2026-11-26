@@ -2,8 +2,8 @@
 
 This is the new .NET 10 host and frontend foundation. It leaves the existing
 drivers in place and references the existing Core and Decompiler libraries.
-The [architecture plan](../../doc/netmq-architecture-plan.md) describes the
-subsequent porting phases.
+Phases 1 and 2 of the [architecture plan](../../doc/netmq-architecture-plan.md)
+are implemented; full Windows Forms parity remains Phase 3.
 
 ## Build
 
@@ -38,11 +38,24 @@ the center, and diagnostics/output tools below. C source is selected after
 analysis. Floating panes and read-only source, header, and disassembly documents
 are supported.
 
-Use **Refresh** to see sessions opened by another client. Select an existing
-session and choose **Decompile** to follow its job or load its completed results;
-the UI does not automatically start a second analysis. **Cancel** requests
-cooperative engine cancellation. **Reset Layout** restores the initial layout
-and closes document tabs.
+Sessions and edits from other clients appear automatically through recoverable
+change polling. The UI reconnects and resynchronizes after a host restart.
+**Refresh** also fetches a fresh snapshot.
+
+- Select an existing session to browse its completed results, or choose
+  **Decompile** to follow its existing job. A second analysis is not started.
+- Select a procedure and choose **Open source**. Its address also becomes the
+  starting point for **View > Disassembly** and **View > Memory**.
+- Edit the name in the Procedures pane and choose **Rename**. Conflicting edits
+  are rejected rather than silently overwriting another client's change.
+- In the Memory tool, select a program and **Load memory map**, then select a
+  region or enter an architecture-specific address.
+- Source, procedure, disassembly, and memory documents load bounded pages.
+  Use **Load next page** or **More** in the procedure list to continue.
+- **File > Open raw image** asks for architecture, platform, base address, and
+  entry point. **File > Open** also accepts Reko XML project files.
+- **Cancel** requests cooperative cancellation. **Reset Layout** restores the
+  initial central layout while retaining its open document tabs.
 
 ## MCP
 
@@ -75,8 +88,12 @@ JSON-RPC substitute.
 Tools:
 
 - `reko_list_sessions`, `reko_open_binary`
+- `reko_list_formats`, `reko_open_raw`
+- `reko_get_state`, `reko_get_changes`
 - `reko_decompile`, `reko_get_job`, `reko_cancel_job`
-- `reko_list_procedures`, `reko_list_outputs`, `reko_read_output`
+- `reko_list_procedures`, `reko_get_procedure`, `reko_rename_procedure`
+- `reko_list_outputs`, `reko_read_output`
+- `reko_memory_map`, `reko_read_memory`, `reko_read_disassembly`
 
 Decompilation returns a job immediately. Poll `reko_get_job` until its state is
 `Completed`, `Failed`, or `Cancelled`. Only completed jobs expose results. Follow
@@ -107,15 +124,71 @@ dotnet src/Modern/Avalonia/bin/Release/net10.0/Reko.Modern.Avalonia.dll
 An MCP client can similarly launch
 `src/Modern/Mcp/bin/Release/net10.0/Reko.Modern.Mcp.dll` with those environment
 variables to attach to the existing host. Use a different endpoint/port for each
-independent host.
+independent host, and a separate `--output-directory`: each state store has one
+exclusive host owner.
 
 The token protects attachment, not sandboxing: authenticated clients can read
 binary files accessible to the host. NetMQ traffic is not encrypted; remote
 connections are intentionally disabled.
 
+## Revisions and recoverable changes
+
+`reko_get_state` / `state.snapshot` returns an atomic metadata snapshot with a
+host instance ID, event sequence, session revisions, jobs, and output metadata.
+It does not embed source text or memory contents.
+
+`reko_get_changes` / `state.changes` supports long polling and replay in pages
+of at most 200 changes. Follow its returned `sequence`. The host retains the
+last 1,024 changes. If the cursor has expired, is ahead of the host, or belongs
+to a previous host instance, `requiresSnapshot` is true: discard that cursor,
+fetch another snapshot, and continue from its instance ID and sequence. This
+recovers authoritative state, not an unlimited historical audit log.
+
+Renaming requires `expectedRevision`; an obsolete value produces
+`StaleRevision`. Supply that same revision to procedure, output, memory and
+disassembly page reads to avoid mixing results from different edits. Fetch a
+new snapshot after a conflict and let the user decide whether to reapply the
+edit. Mutations are never automatically retried after ambiguous timeouts.
+
+The shared client library's `WatchStateAsync` reconnects with bounded backoff
+and snapshot recovery. It reports disconnections explicitly. This is a
+request/replay transport, not a lossy PUB/SUB notification channel.
+
+## Persistence and lifecycle
+
+Sessions, job outcomes, stable IDs, revisions, names, diagnostics and generated
+results are saved automatically to atomically replaced per-session JSON
+manifests in the host's local application-data `Reko/Modern/sessions` directory.
+Use `--output-directory` to select another store. Generated files and Debug
+test-generation output are isolated there, in per-session/per-program folders.
+
+Input binaries are **referenced, not copied**. Their SHA-256 fingerprints,
+including explicit project metadata and script inputs, are checked when a
+restored session needs its engine reconstructed. Cached results remain readable
+without those inputs, but procedure reconstruction, memory, disassembly and
+edits produce `InputChanged` if a reference is missing or changed. Reopen the
+input to analyze a new version. Loaded engine object graphs are reconstructed
+lazily, not serialized into the wire protocol or eagerly reanalyzed at startup.
+
+Jobs that were queued or running when the host stopped are restored as failed,
+with an explicit interrupted-job error. They are not silently resumed. Corrupt
+or unsupported manifests fail startup rather than silently dropping sessions.
+Older Phase 1 output directories without manifests are left alone.
+
+By default, a host with launched frontends exits after all of them exit; a host
+without launched frontends runs until Ctrl+C. Add `--keep-alive` to retain a
+host after launched frontends close. This option requires an explicitly supplied
+`REKO_HOST_TOKEN`, so clients can reconnect instead of losing a random token.
+It does not automatically restart crashed frontends.
+
+An MCP application may forcibly terminate the server process it launched.
+For a host whose lifetime must be independent of that MCP application, launch
+the host separately and attach the MCP adapter using the shared endpoint/token.
+
 ## Ownership and current limits
 
-- `Protocol`: versioned JSON contracts, stable IDs, errors, and paging.
+- `Protocol`: versioned JSON contracts, stable IDs, revisions, change cursors,
+  errors, and paging.
 - `Client`: async NetMQ requests with socket-per-call thread ownership, explicit
   timeouts, cancellation, and no automatic mutation retries.
 - `Host`: serialized engine worker, sessions, jobs, diagnostics, isolated
@@ -124,29 +197,29 @@ connections are intentionally disabled.
 - `Avalonia`: independent docked UI, with no engine project reference.
 - `Tests`: real loopback NetMQ, MCP process, and headless Avalonia integration.
 
-The first slice accepts absolute paths to recognized binary files. Reko project
-files and raw images requiring architecture selection are not supported yet.
-End-to-end tests verify ELF64 x86-64; other configured loaders/plugins have not
-been certified through this host. There is one job per session; reopen a binary
-to retry. Engine work is serialized, and cancellation is cooperative, not a
-forced thread abort. Closing one frontend does not cancel other clients' jobs.
+The host accepts absolute paths to recognized binaries, explicit raw images,
+and Reko XML projects with multiple programs. Managed and native plugin
+resolution uses the existing command-line bundle. End-to-end coverage includes
+ELF64, raw x86-32/x86-64, and multi-program projects. The format catalog lists
+configured identifiers, not a certification of every loader, native plugin,
+script interpreter or architecture.
 
-Sessions are in memory. With launched frontends, the host exits after all of
-them exit; without launched frontends, stop it with Ctrl+C. Generated files
-persist under the user's local application-data `Reko/Modern/sessions`
-directory; override this with `--output-directory`. They are never deliberately
-written beside the input binary. Debug engine test-generation files are also
-isolated within the session directory.
+There is one job per session; reopen a binary to retry. Engine work is serialized
+and cancellation is cooperative, not a forced thread abort. Closing one frontend
+does not cancel other clients' jobs while the host remains running.
 
 Output limits are 16 MiB per file and 64 MiB per session. Procedure pages contain
 at most 200 entries; output reads contain at most 65,536 UTF-16 characters.
+Memory reads contain at most 4,096 bytes and are restricted to byte-addressable
+regions; disassembly pages contain at most 200 instructions. Unmapped addresses
+and unsupported storage units produce explicit errors.
 Chunks keep Unicode surrogate pairs intact; always follow `nextOffset` rather
 than adding the requested count. An offset in the middle of a pair, or count 1
 when the next character requires a pair, produces `InvalidRange`.
-There is no session eviction or overall memory quota yet. Results use job
-polling; revisions, reconnect/resynchronization, push events, edits, syntax
-highlighting, graphs, memory views, persistence, and full Windows Forms parity
-remain later phases.
+There is no session eviction or overall memory quota yet. Syntax highlighting,
+graphs, search, signature/type editing, richer memory presentation and complete
+Windows Forms workflow parity remain Phase 3. Native plugin deployment is still
+the existing engine bundle's responsibility.
 
 ## Validate
 
@@ -161,4 +234,10 @@ explicitly if that bundle is missing. They generate a small real ELF binary,
 decompile it to C returning 42, retrieve it through a second client and both MCP
 launch modes, and verify actual docked document rendering with Avalonia's
 headless platform. Unicode paging is verified against real generated output.
-No desktop display is required for the tests.
+Phase 2 cases verify stale-edit rejection, stable IDs and regenerated source,
+exact replay expiry, raw formats and multiple programs, persistence and changed
+input rejection, real reconnect/resynchronization, corrupt-store handling,
+single-writer ownership, interrupted-job recovery, rejection of new jobs during
+shutdown, rendered source/disassembly/memory views, MCP edits, and both
+frontend-exit policies. All 20 cases pass in Debug and Release. No desktop display
+is required for the tests.

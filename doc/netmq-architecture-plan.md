@@ -47,6 +47,30 @@ Its supported formats and cancellation semantics must be explicit.
 - Expand plugin/format coverage without frontend-specific engine dependencies.
 - Add persistence, reconnect handling, and lifecycle policy for launched clients.
 
+Implementation choices confirmed for this phase:
+
+- Persist session snapshots, results, and edits automatically. Retain original
+  input-file references instead of copying binaries.
+- Keep exit-after-all-launched-frontends-close as the default. Provide an
+  explicit keep-alive option with a known shared token.
+- Use bounded change replay with atomic snapshot recovery, including after
+  restart, rather than relying on best-effort notifications.
+
+Phase 2 acceptance:
+
+- Two clients observe the same revisions; a stale rename cannot overwrite a
+  newer edit, and regenerated source uses the accepted name.
+- A replay gap or changed host instance explicitly requires a new snapshot;
+  clients reconnect without automatically retrying mutations.
+- Procedure source, disassembly, and mapped memory are queried in bounded
+  pages and displayed by the new GUI and MCP tools.
+- Raw x86 formats and multi-program Reko projects use existing engine loaders,
+  with isolated output and no frontend-specific engine dependencies.
+- Restart preserves stable IDs, revisions, edits, and cached results.
+  Missing/changed references and interrupted jobs produce explicit errors.
+- Default frontend-exit behavior and explicit keep-alive are verified with
+  real host/child processes.
+
 ## Phase 3: Windows Forms workflow parity
 
 - Port project browsing, procedure lists, decompiled/disassembly documents,
@@ -92,8 +116,20 @@ host-launched MCP workflows, Unicode-safe output paging, and actual headless
 docked document rendering. All eight pass in both Debug and Release. See the
 [build and usage instructions](../src/Modern/README.md).
 
-This is intentionally not a complete Windows Forms port. Raw/project loading,
-edits, revisions/events, persistence, richer navigation and views, syntax
-highlighting, reconnect handling, and overall session-memory management remain
-future work. The current host requires an existing command-line plugin runtime
-instead of owning a new packaging pipeline.
+Phase 2 is now implemented: atomic revisioned snapshots, a 1,024-change replay
+window, reconnect/resynchronization, guarded procedure renames with regenerated
+source, paged procedure/disassembly/memory views, raw and multi-program project
+loading, automatic atomic persistence with input fingerprints, exclusive store
+ownership, and explicit keep-alive. These workflows are exposed through both
+MCP and the fresh docked GUI. No engine source APIs were changed.
+
+The expanded integration suite has 20 cases, including actual restart,
+replay-expiry, two-client edits, raw x86-32/x86-64, multiple programs, store
+ownership/corruption, interrupted-job recovery, rendered source/disassembly/memory,
+and real frontend lifecycle checks. All 20 pass in both Debug and Release, and
+the complete modern solution builds in Release.
+
+This is intentionally not a complete Windows Forms port. Syntax highlighting,
+graphs, search, type/signature editing, full workflow parity, and overall
+session-memory management remain future work. The host still requires an
+existing command-line plugin runtime instead of a new packaging pipeline.

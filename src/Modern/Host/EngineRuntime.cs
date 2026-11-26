@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Runtime.InteropServices;
 using Reko.Core.Services;
 
 namespace Reko.Modern.Host;
@@ -19,6 +20,7 @@ public sealed class EngineRuntime : IPluginLoaderService, IDisposable
         }
         resolver = new AssemblyDependencyResolver(Path.Combine(DirectoryPath, "reko.dll"));
         AssemblyLoadContext.Default.Resolving += Resolve;
+        AssemblyLoadContext.Default.ResolvingUnmanagedDll += ResolveNative;
     }
 
     public Type GetType(string fullyQualifiedName) =>
@@ -51,5 +53,22 @@ public sealed class EngineRuntime : IPluginLoaderService, IDisposable
         return path is null ? null : context.LoadFromAssemblyPath(path);
     }
 
-    public void Dispose() => AssemblyLoadContext.Default.Resolving -= Resolve;
+    private nint ResolveNative(Assembly assembly, string name)
+    {
+        var path = resolver.ResolveUnmanagedDllToPath(name);
+        if (path is null)
+        {
+            var candidates = OperatingSystem.IsWindows() ? new[] { name, name + ".dll" }
+                : OperatingSystem.IsMacOS() ? [name, "lib" + name + ".dylib"]
+                : [name, "lib" + name + ".so"];
+            path = candidates.Select(candidate => Path.Combine(DirectoryPath, candidate)).FirstOrDefault(File.Exists);
+        }
+        return path is null ? 0 : NativeLibrary.Load(path);
+    }
+
+    public void Dispose()
+    {
+        AssemblyLoadContext.Default.Resolving -= Resolve;
+        AssemblyLoadContext.Default.ResolvingUnmanagedDll -= ResolveNative;
+    }
 }

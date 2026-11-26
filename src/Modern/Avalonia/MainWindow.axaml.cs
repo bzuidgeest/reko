@@ -1,11 +1,14 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using Reko.Modern.Protocol;
 
 namespace Reko.Modern.Avalonia;
 
 public partial class MainWindow : Window
 {
     public MainWindow() => InitializeComponent();
+    public Task<RawImageOptions?> ChooseRawOptionsAsync(FormatCatalog catalog) =>
+        new RawImageDialog(catalog).ShowDialog<RawImageOptions?>(this);
 
     public async Task<string?> ChooseBinaryAsync()
     {

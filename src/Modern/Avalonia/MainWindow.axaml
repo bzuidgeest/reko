@@ -13,6 +13,7 @@
     <Menu>
       <MenuItem Header="_File">
         <MenuItem Header="_Open binary..." Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
+        <MenuItem Header="Open _raw image..." Command="{Binding OpenRawCommand}" />
         <MenuItem Header="_Refresh sessions" Command="{Binding RefreshCommand}" />
       </MenuItem>
       <MenuItem Header="_Analysis">
@@ -20,6 +21,9 @@
         <MenuItem Header="_Cancel analysis" Command="{Binding CancelCommand}" />
       </MenuItem>
       <MenuItem Header="_View">
+        <MenuItem Header="Procedure _source" Command="{Binding OpenProcedureCommand}" />
+        <MenuItem Header="_Disassembly" Command="{Binding DisassemblyCommand}" />
+        <MenuItem Header="_Memory" Command="{Binding MemoryCommand}" />
         <MenuItem Header="_Reset layout" Command="{Binding ResetLayoutCommand}" />
       </MenuItem>
     </Menu>
