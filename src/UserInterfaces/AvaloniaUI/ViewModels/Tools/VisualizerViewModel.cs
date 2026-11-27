@@ -24,7 +24,7 @@ using Reko.Core;
 using Reko.Core.Memory;
 using Reko.Gui;
 using Reko.Gui.Services;
-using Reko.Gui.Visualizers;
+using Reko.Core.Visualizers;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Design;

@@ -25,24 +25,45 @@ public sealed partial class SessionManager : IAsyncDisposable
         public EngineListener Listener = new();
         public Decompiler? Engine;
         public bool Analyzed;
+        public bool Scanned;
+        public ProjectInputEdit[] ProjectEdits = [];
+        public Dictionary<Guid, ProgramPropertyEdit> ProgramPropertyEdits = [];
+        public Dictionary<Guid, RegisterValue[]> ProcedureAssumptions = [];
+        public List<StagedEdit> StagedEdits = [];
+        public Dictionary<string, Guid>? RebuildProgramIds;
+        public bool IsCandidate;
         public SessionInfo Info = info;
         public readonly OpenBinaryRequest Request = request;
+        public AnalysisOptions AnalysisOptions = new();
         public Dictionary<string, string> InputHashes = [];
+        public Dictionary<Guid, string> ProcedureSignatures = [];
         public Job? Job;
         public ProcedureInfo[] Procedures = [];
         public Dictionary<Guid, (OutputInfo Info, string Text)> Outputs = [];
     }
 
-    private sealed class Job(Guid id, Session session)
+    private sealed record ProjectInputEdit(ProjectInputKind Kind, string Path, bool Add);
+    // A user edit replayed at the analysis stage at which it was made, so rebuilt engines match the original.
+    private sealed record StagedEdit(AnalysisStage Stage, string Kind, Guid ProgramId, string? Address = null,
+        Guid? ProcedureId = null, string? Text = null, string? EndAddress = null, bool Flag = false,
+        RegisterValue[]? Values = null, ProcedureUserEdit? Procedure = null);
+    private sealed record ProcedureUserEdit(string Name, string? Signature, bool Decompile, bool Allocator, bool Terminates,
+        bool IsAlloca, string? VarargsParser);
+    private sealed record ProgramPropertyEdit(string Platform, string? OutputFilePolicy, string[] Heuristics,
+        bool OnLoadScriptEnabled, string? OnLoadScript);
+
+    private sealed class Job(Guid id, Session session, bool scanOnly = false)
     {
         public readonly Guid Id = id;
         public readonly Session Session = session;
+        public readonly bool ScanOnly = scanOnly;
         public readonly CancellationTokenSource Cancellation = new();
         public JobState State = JobState.Queued;
         public string Stage = "Queued";
         public string? Error;
         public DiagnosticInfo[] RestoredDiagnostics = [];
         public int RestoredOmitted;
+        public JobInfo? FrozenSnapshot;
     }
 
     private readonly EngineRuntime runtime;
@@ -87,6 +108,8 @@ public sealed partial class SessionManager : IAsyncDisposable
         var path = request.Path;
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path))
             throw new RequestException("InvalidPath", "Provide an absolute path to an existing binary.");
+        if (request.Raw is not null && request.AssemblerArchitecture is not null)
+            throw new RequestException("InvalidRequest", "Choose either raw-image options or an assembler, not both.");
         var completion = new TaskCompletionSource<SessionInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
         Enqueue(() =>
         {
@@ -94,7 +117,8 @@ public sealed partial class SessionManager : IAsyncDisposable
             try
             {
                 var id = Guid.NewGuid();
-                var session = new Session(new(id, Path.GetFullPath(path), [], null), request);
+                var session = new Session(new(id, Path.GetFullPath(path), [], null, AnalysisOptions: new(),
+                    IsAssembled: request.AssemblerArchitecture is not null), request with { Path = Path.GetFullPath(path) });
                 EnsureEngine(session);
                 services = session.Services;
                 lock (gate)
@@ -117,16 +141,25 @@ public sealed partial class SessionManager : IAsyncDisposable
         return completion.Task;
     }
 
-    public JobInfo Start(Guid sessionId)
+    public JobInfo Start(Guid sessionId) => Start(sessionId, scanOnly: false);
+    public JobInfo StartScan(Guid sessionId) => Start(sessionId, scanOnly: true);
+
+    private JobInfo Start(Guid sessionId, bool scanOnly)
     {
         var session = FindSession(sessionId);
         lock (gate)
         {
             if (stopping || worker.IsFaulted)
                 throw new RequestException("HostStopping", "The host is shutting down.");
-            if (session.Job is not null)
+            if (scanOnly && (session.Info.AnalysisStage != AnalysisStage.Initial || session.Job is not null))
+                throw new RequestException("AlreadyStarted", "Scanning has already started for this session.");
+            if (!scanOnly && session.Job is not null
+                && !(session.Info.AnalysisStage == AnalysisStage.Scanned && session.Job.State == JobState.Completed))
                 throw new RequestException("AlreadyStarted", "This session already has an analysis job. Open a new session to retry.");
-            var job = new Job(Guid.NewGuid(), session);
+            var oldJob = session.Job;
+            if (oldJob is not null)
+                oldJob.FrozenSnapshot = Snapshot(oldJob);
+            var job = new Job(Guid.NewGuid(), session, scanOnly);
             var previous = session.Info;
             session.Job = job;
             session.Info = session.Info with { JobId = job.Id };
@@ -134,7 +167,7 @@ public sealed partial class SessionManager : IAsyncDisposable
             try { Commit(session, "JobQueued"); Enqueue(() => Run(job)); }
             catch
             {
-                session.Job = null;
+                session.Job = oldJob;
                 session.Info = previous;
                 jobs.TryRemove(job.Id, out _);
                 job.Cancellation.Dispose();
@@ -145,6 +178,36 @@ public sealed partial class SessionManager : IAsyncDisposable
     }
 
     public JobInfo GetJob(Guid id) => Snapshot(FindJob(id));
+    public SessionInfo SetAnalysisOptions(SetAnalysisOptionsRequest request)
+    {
+        if (request.Options is null)
+            throw new RequestException("InvalidAnalysisOptions", "Analysis options must be provided.");
+        var session = FindSession(request.SessionId);
+        lock (gate)
+        {
+            CheckRevision(session, request.ExpectedRevision);
+            if (session.Job is not null)
+                throw new RequestException("AnalysisStarted", "Analysis options cannot be changed after analysis has started.");
+            var previousOptions = session.AnalysisOptions;
+            session.AnalysisOptions = request.Options;
+            session.Info = session.Info with { AnalysisOptions = request.Options };
+            if (session.Engine is { } engine)
+                foreach (var program in engine.Project.Programs)
+                    program.User.ExtractResources = request.Options.ExtractResources;
+            try { Commit(session, "AnalysisOptionsChanged"); }
+            catch
+            {
+                session.AnalysisOptions = previousOptions;
+                session.Info = session.Info with { AnalysisOptions = previousOptions };
+                if (session.Engine is { } previousEngine)
+                    foreach (var program in previousEngine.Project.Programs)
+                        program.User.ExtractResources = previousOptions.ExtractResources;
+                throw;
+            }
+            return session.Info;
+        }
+    }
+
     public JobInfo Cancel(Guid id)
     {
         var job = FindJob(id);
@@ -162,15 +225,39 @@ public sealed partial class SessionManager : IAsyncDisposable
     public ProcedurePage GetProcedures(ProcedureRequest request)
     {
         ValidateRange(request.Offset, request.Count, 200);
+        if (request.Filter?.Length > 256)
+            throw new RequestException("InvalidQuery", "The procedure filter must be at most 256 characters.");
         var session = FindSession(request.SessionId);
         lock (gate)
         {
             CheckRevision(session, request.ExpectedRevision);
-            RequireCompleted(session);
-            var total = session.Procedures.Length;
+            RequireScanned(session);
+            if (!Enum.IsDefined(request.BaseFilter) || !Enum.IsDefined(request.SortBy))
+                throw new RequestException("InvalidQuery", "Unknown procedure filter or sort order.");
+            var filter = request.Filter;
+            IEnumerable<ProcedureInfo> query = session.Procedures.Where(procedure =>
+                (string.IsNullOrEmpty(filter)
+                    || procedure.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                    || procedure.Address.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                && request.BaseFilter switch
+                {
+                    ProcedureFilter.Roots => procedure.IsRoot,
+                    ProcedureFilter.Leaves => procedure.IsLeaf,
+                    _ => true
+                });
+            // Procedures are captured in program and address order, which is the address sort.
+            query = request.SortBy switch
+            {
+                ProcedureSort.Name => query.OrderBy(procedure => procedure.Name, StringComparer.OrdinalIgnoreCase),
+                ProcedureSort.Segment => query.OrderBy(procedure => procedure.Segment ?? "", StringComparer.Ordinal),
+                _ => query
+            };
+            if (request.Descending) query = query.Reverse();
+            var procedures = query.ToArray();
+            var total = procedures.Length;
             if (request.Offset > total)
                 throw new RequestException("InvalidRange", "The offset exceeds the procedure count.");
-            var items = session.Procedures.Skip(request.Offset).Take(request.Count).ToArray();
+            var items = procedures.Skip(request.Offset).Take(request.Count).ToArray();
             var next = request.Offset + items.Length;
             return new(items, total, next < total ? next : null, session.Info.Revision);
         }
@@ -229,14 +316,22 @@ public sealed partial class SessionManager : IAsyncDisposable
             var engine = EnsureEngine(session);
             session.Listener.Cancellation = job.Cancellation.Token;
             lock (gate) { job.State = JobState.Running; Commit(session, "JobRunning", persist: false); }
-            foreach (var (name, operation) in new (string, Action)[]
+            var operations = new List<(string, Action)>();
+            if (!session.Scanned)
             {
-                ("Scanning", engine.ScanPrograms),
-                ("Analyzing data flow", engine.AnalyzeDataFlow),
-                ("Reconstructing types", engine.ReconstructTypes),
-                ("Structuring code", engine.StructureProgram),
-                ("Writing output", engine.WriteDecompilerProducts)
-            })
+                operations.Add(("Extracting resources", engine.ExtractResources));
+                operations.Add(("Scanning", engine.ScanPrograms));
+                operations.Add(("Applying scan edits", () =>
+                    ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Scanned)));
+            }
+            if (!job.ScanOnly)
+            {
+                operations.Add(("Analyzing data flow", engine.AnalyzeDataFlow));
+                operations.Add(("Reconstructing types", engine.ReconstructTypes));
+                operations.Add(("Structuring code", engine.StructureProgram));
+                operations.Add(("Writing output", engine.WriteDecompilerProducts));
+            }
+            foreach (var (name, operation) in operations)
             {
                 job.Cancellation.Token.ThrowIfCancellationRequested();
                 lock (gate) { job.Stage = name; Commit(session, "JobProgress", persist: false); }
@@ -246,22 +341,30 @@ public sealed partial class SessionManager : IAsyncDisposable
                     throw new RequestException("AnalysisFailed", $"The engine reported errors during {name}.");
             }
             job.Cancellation.Token.ThrowIfCancellationRequested();
-            var (procedures, outputs) = CaptureProducts(session, engine);
+            var (procedures, outputs) = job.ScanOnly
+                ? (CaptureProcedures(session, engine), new Dictionary<Guid, (OutputInfo Info, string Text)>())
+                : CaptureProducts(session, engine);
             job.Cancellation.Token.ThrowIfCancellationRequested();
             lock (gate)
             {
                 var previousProcedures = session.Procedures;
                 var previousOutputs = session.Outputs;
-                session.Analyzed = true;
+                var previousInfo = session.Info;
+                session.Scanned = true;
+                session.Analyzed = !job.ScanOnly;
                 session.Procedures = procedures;
                 session.Outputs = outputs;
+                session.Info = session.Info with { AnalysisStage = job.ScanOnly ? AnalysisStage.Scanned : AnalysisStage.Completed };
                 job.State = JobState.Completed;
-                job.Stage = "Completed";
+                job.Stage = job.ScanOnly ? "Scanned" : "Completed";
                 try { Commit(session, "JobCompleted"); }
                 catch
                 {
                     session.Procedures = previousProcedures;
                     session.Outputs = previousOutputs;
+                    session.Info = previousInfo;
+                    session.Scanned = false;
+                    session.Analyzed = false;
                     job.State = JobState.Running;
                     job.Stage = "Persistence failed";
                     throw;
@@ -292,8 +395,13 @@ public sealed partial class SessionManager : IAsyncDisposable
         ? job : throw new RequestException("UnknownJob", "The job ID is not known to this host.");
     private static void RequireCompleted(Session session)
     {
-        if (session.Job?.State != JobState.Completed)
+        if (session.Job?.State != JobState.Completed || session.Info.AnalysisStage != AnalysisStage.Completed)
             throw new RequestException("NotReady", "Analysis must complete successfully before reading results.");
+    }
+    private static void RequireScanned(Session session)
+    {
+        if (session.Info.AnalysisStage is not (AnalysisStage.Scanned or AnalysisStage.Completed))
+            throw new RequestException("NotReady", "Scanning must complete successfully before reading procedures.");
     }
     private static void ValidateRange(int offset, int count, int maximum)
     {
@@ -304,6 +412,8 @@ public sealed partial class SessionManager : IAsyncDisposable
     {
         lock (gate)
         {
+            if (job.FrozenSnapshot is { } frozen)
+                return frozen;
             var diagnostics = job.Session.Listener.Snapshot();
             var items = job.RestoredDiagnostics.Concat(diagnostics.Items).ToArray();
             return new(job.Id, job.Session.Info.Id, job.State, job.Stage, job.Error,

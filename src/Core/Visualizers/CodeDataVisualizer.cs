@@ -24,21 +24,37 @@ using Reko.Core.Memory;
 using System;
 using System.Linq;
 
-namespace Reko.Gui.Visualizers
+namespace Reko.Core.Visualizers
 {
+    /// <summary>
+    /// Shades bytes by whether they are code, data or unknown.
+    /// </summary>
     public class CodeDataVisualizer : Visualizer
     {
+        /// <summary>
+        /// Creates the visualizer.
+        /// </summary>
         public CodeDataVisualizer()
         {
         }
 
+        /// <inheritdoc/>
+
         public int DefaultLineLength => 64;
+
+        /// <inheritdoc/>
 
         public int DefaultZoom => 2;
 
+        /// <inheritdoc/>
+
         public bool IsLineLengthFixed => false;
+        /// <inheritdoc/>
         public bool TrackSelection => true;
+        /// <inheritdoc/>
         public bool ShowScrollbar => true;
+
+        /// <inheritdoc/>
 
         public VisualAnnotation[] RenderAnnotations(Program program, Address addrStart, int length, int? mouse)
         {
@@ -49,6 +65,8 @@ namespace Reko.Gui.Visualizers
                 .ToArray();
             return procs;
         }
+
+        /// <inheritdoc/>
 
         public int[] RenderBuffer(Program program, ByteMemoryArea bmem, Address addrStart, int length, int? mouse)
         {

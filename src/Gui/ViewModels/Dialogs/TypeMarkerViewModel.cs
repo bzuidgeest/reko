@@ -18,6 +18,7 @@
  */
 #endregion
 
+using Reko.Core.Types;
 using Reko.Core;
 using Reko.Gui.Components;
 using System;

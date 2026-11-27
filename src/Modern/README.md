@@ -3,7 +3,8 @@
 This is the new .NET 10 host and frontend foundation. It leaves the existing
 drivers in place and references the existing Core and Decompiler libraries.
 Phases 1 and 2 of the [architecture plan](../../doc/netmq-architecture-plan.md)
-are implemented; full Windows Forms parity remains Phase 3.
+are implemented. Phase 3 is in progress; the plan contains the Windows Forms
+surface inventory and the remaining functional/layout parity requirements.
 
 ## Build
 
@@ -25,6 +26,19 @@ the required plugin bundle.
 
 ## Launch the new GUI
 
+Before the first launch, run **build Modern launch prerequisites** from
+**Terminal > Run Task** to build the engine runtime and modern solution. Run it
+again when changing engine plugins or runtime metadata.
+
+Select **Modern host (GUI only)** in **Run and Debug** to incrementally build
+only the modern solution, then debug the host as it starts Avalonia without
+an MCP adapter. The existing engine runtime is reused; the full engine build
+is not run on each launch.
+
+Use GUI-only debugging when no MCP client is connected. The combined MCP/GUI
+launch requires client-owned stdin/stdout; launching it in an interactive
+terminal lets MCP consume shell commands as protocol messages.
+
 ```sh
 dotnet src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll \
   --engine-directory "$PWD/src/Drivers/CmdLine/bin/x64/Release/net10.0" \
@@ -33,24 +47,146 @@ dotnet src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll \
 
 Choose **File > Open**, select a binary, and press **F5** to decompile. The host
 owns the analysis; the Avalonia process only queries it. The new UI uses Avalonia
-12 and Dock.Avalonia, with project/procedure tools on the left, document tabs in
-the center, and diagnostics/output tools below. C source is selected after
-analysis. Floating panes and read-only source, header, and disassembly documents
-are supported.
+12 and Dock.Avalonia, with project/procedure, memory-segment, and resource tools
+on the left; document tabs in the center; and Diagnostics, Find results, Call
+graph, and Console below. C source is selected after analysis. Floating panes and read-only
+source, header, disassembly, memory, and resource documents are supported.
 
 Sessions and edits from other clients appear automatically through recoverable
 change polling. The UI reconnects and resynchronizes after a host restart.
 **Refresh** also fetches a fresh snapshot.
 
-- Select an existing session to browse its completed results, or choose
-  **Decompile** to follow its existing job. A second analysis is not started.
+- Choose **Scan** to discover procedures without completing analysis. Enter or
+  double-click on a scanned procedure opens its disassembly; **Decompile** (F5)
+  finishes the scan and opens generated source. F5 on a new session still runs
+  the complete pipeline in one step. Other clients see the same stage and jobs.
+- Select an existing session to browse results or follow its current job.
+  Failed or cancelled jobs require reopening the input to retry.
+- Expand programs in **Project** to browse segments and nested resource groups.
+  Double-click an item or press Enter to open it; use **Load more resources**
+  in the tree to append further pages. Imports open an address/module/name
+  document whose entries navigate to memory.
+- Add binaries, metadata and scripts from **File** or the project context menu.
+  Select a project input and press Delete to remove it, or Alt+Enter to view its
+  properties. Removal never deletes the file. Inputs can be edited only before
+  analysis starts, paths must be unique, and added binaries must match the
+  project's architecture and platform. Original project inputs, including
+  scripts and metadata, can be removed. The host loads an edited in-memory copy
+  of the project file. Removed scripts are therefore never evaluated, and added
+  scripts receive the normal program-loaded event. Every rebuild, like reopening
+  a project, evaluates the project's scripts again.
+- **File > New script file** creates a Python script from the engine template
+  and adds it to the project. Open a script in **Project** to edit it, then
+  press Save or Ctrl+S. Scripts are written through the host and reloaded before
+  being committed. They can be edited only before analysis starts. Metadata files
+  open read-only.
+- **File > Open assembler file** assembles a source file for an architecture
+  that provides an assembler; the dialog lists only those architectures. The
+  default load address is `0C00:0000` for segmented architectures and `00100000`
+  otherwise. Assembled sessions cannot be saved as `.dcproject` files because the
+  engine's project loader does not load assembler inputs.
+- **File > Save** (Ctrl+S) writes the session's project file, opening Save As the
+  first time; **Save As** (Ctrl+Shift+S) chooses a new file. A session opened from
+  a project may overwrite that file, which also folds pending input edits into
+  it. Inputs of other open sessions and the host session store are never
+  overwritten. Renamed procedures, signatures, register values and program
+  properties are preserved.
+- **File > Close project** prompts to save, then closes the session for every
+  client and deletes its cached host results; input files are never deleted.
+  Running analysis must be cancelled first.
+- **Project** shows each program's architecture, platform, segments, resources,
+  imports, call graph and output documents. Expanding a scanned segment loads its
+  procedures in pages of 200 and a **Global variables** node when typed globals
+  exist. Opening a procedure shows source (or disassembly after a scan);
+  segments open the memory view; and the platform node opens program
+  properties.
+- **Program properties** edits the platform, output file policy, scanning and
+  analysis heuristics and the on-load OllyScript before analysis starts. Changes
+  are shared, persisted and saved in projects. **Load symbols** lists the symbols
+  read by a configured symbol source; the bundled configuration's symbol
+  sources are not implemented, so the host reports which sources are
+  unavailable. As in Windows Forms, loaded symbols are not applied to analysis.
+- Procedure context menus in **Project** and **Procedures** provide Go to
+  address, Find what points here (code and data references, shown in **Find
+  results**), Show call hierarchy, Rename, Edit signature and Register values.
+  Assumed register values are shared and saved in projects, but take effect only
+  when the project is analyzed again; restarting analysis is not yet available.
+- Drop local files onto the window or use **File > Recent files** to reopen
+  recent inputs, including raw-image and assembler settings. The GUI saves its
+  theme, window size and complete dock layout locally: pane sizes, tool
+  placement, pinned tools, floating windows, MDI or tabbed document mode and
+  open documents. Restored documents reload from the host; documents of closed
+  sessions are dropped. Property snapshots are not restored.
+- **Windows > Cascade / Tile Vertically / Tile Horizontally** switch documents
+  to MDI windows and arrange them, as in Windows Forms. **Tabbed documents**
+  returns to tabs; **Close All Windows** closes documents; **Reset layout**
+  restores the default docking.
+- **Help > About** shows the engine version and host details.
 - Select a procedure and choose **Open source**. Its address also becomes the
-  starting point for **View > Disassembly** and **View > Memory**.
-- Edit the name in the Procedures pane and choose **Rename**. Conflicting edits
-  are rejected rather than silently overwriting another client's change.
+  starting point for **View > Disassembly** and **View > Memory View**.
+- The Procedures filter searches names and addresses across the entire project,
+  not just loaded rows. Choose all, root or leaf procedures of the call graph,
+  and sort by Address, Name or Segment (click again to reverse). Filtering and
+  sorting run in the host, so pages of 200 stay consistent; use **More** for the
+  next page.
+- Procedure context menus provide Open source, Go to address, Disassembly, Edit
+  signature (the Windows Forms Edit Procedure dialog), Rename, Find what points
+  here, Show call hierarchy, Register values and Debug procedure decompilation.
+  The dialog edits the name, C signature, decompile flag, the allocator,
+  terminates and alloca characteristics, and the varargs parser. The host checks
+  the signature as you type, and its name replaces the typed name. Traced
+  procedures show `(D)`. Name and signature changes regenerate output after
+  analysis. Characteristics, the decompile flag and tracing are saved and apply
+  when the project is analyzed again. Edits made after a scan, but before
+  finishing, apply to the finish step. Conflicting edits are rejected rather
+  than silently overwriting another client's change.
 - In the Memory tool, select a program and **Load memory map**, then select a
   region or enter an architecture-specific address.
-- Source, procedure, disassembly, and memory documents load bounded pages.
+- **Memory View** (Ctrl+M) is one workspace per program:
+  - **Image map:** a whole-image strip of code (pink), typed data (blue) and
+    unknown bytes, with the current location marked. Click it to navigate; `-`
+    and `+` zoom.
+  - **Hex/text view:** addressed rows shaded by the same classification, with
+    procedure labels and text decoded in the program's text encoding. Select
+    bytes with the mouse, Shift+click or Shift+arrow keys.
+  - **Disassembly:** synchronized with the caret. Procedure labels appear,
+    addresses and procedure names are links, and you can choose the
+    disassembly architecture, PC-relative addresses and base instructions.
+  - **Visualizer pane:** ASCII strings, code and data, or heat map. Click to
+    navigate.
+  - **Navigation:** Back, Forward, Go, and Previous/Next page; each page holds
+    at most 1,024 bytes.
+- Memory context commands are Copy (Ctrl+C, Reko's typed data dump), Go to
+  address (follow the pointer at the selection), Mark procedure entry, Mark type
+  (Ctrl+T, Hungarian notation such as `i32`, `pch` or `ab`, where arrays span
+  the selection), Edit signature at a procedure start, Find selected pattern,
+  Find what points here and Text encoding. Disassembly commands are Copy, Open
+  in new window, Register values at the instruction and Mark call as
+  terminating.
+  - Marking a procedure after a scan scans it immediately; before scanning it
+    seeds the scan. It is unavailable after decompilation finishes because
+    restarting analysis is not yet available.
+  - Types, register values, call sites and text encodings are shared, saved in
+    projects and replayed at the analysis stage where they were made. Register
+    values and call sites apply to scanning, so they affect the next analysis.
+- **Tools > Theme** switches between system, light and dark appearance.
+- Search mapped byte-addressable memory for UTF-8 text or bytes (`hex:` prefix),
+  or for Reko byte patterns from **Find selected pattern**.
+  Ctrl+F opens the search tool; its Search button executes the query.
+  Double-click or press Enter to open a result. F8 and Shift+F8 navigate forward
+  and backward, loading the next page as needed. Each request scans at most
+  64 MiB and returns pages of at most 200 hits.
+- Load the call graph to browse caller/callee relationships and open procedures.
+  Nodes are paged by 200 and displayed with directed edges. Select with the
+  mouse or arrow keys; double-click or press Enter to open procedure source.
+- Load resources exposed by the binary loader and open their bytes in a paged
+  hexadecimal document. **Extract embedded resources during analysis** is a
+  shared, revisioned analysis option.
+- Edit the selected procedure's C declaration to update its return/parameter
+  types, then regenerate output. Edits are revision checked and persisted.
+- Select a diagnostic with an address location and choose **Navigate to
+  diagnostic location** to open disassembly there.
+- Source, procedure, disassembly, memory, and resource documents load bounded pages.
   Use **Load next page** or **More** in the procedure list to continue.
 - **File > Open raw image** asks for architecture, platform, base address, and
   entry point. **File > Open** also accepts Reko XML project files.
@@ -88,16 +224,21 @@ JSON-RPC substitute.
 Tools:
 
 - `reko_list_sessions`, `reko_open_binary`
+- `reko_save_project`, `reko_list_imports`
 - `reko_list_formats`, `reko_open_raw`
 - `reko_get_state`, `reko_get_changes`
-- `reko_decompile`, `reko_get_job`, `reko_cancel_job`
+- `reko_scan`, `reko_decompile`, `reko_get_job`, `reko_cancel_job`
 - `reko_list_procedures`, `reko_get_procedure`, `reko_rename_procedure`
+- `reko_edit_procedure_signature`, `reko_set_analysis_options`
 - `reko_list_outputs`, `reko_read_output`
-- `reko_memory_map`, `reko_read_memory`, `reko_read_disassembly`
+- `reko_memory_map`, `reko_read_memory`, `reko_search_memory`, `reko_read_disassembly`
+- `reko_call_graph`, `reko_list_resources`, `reko_read_resource`
 
-Decompilation returns a job immediately. Poll `reko_get_job` until its state is
-`Completed`, `Failed`, or `Cancelled`. Only completed jobs expose results. Follow
-`nextOffset` when reading procedure pages or output chunks.
+Scanning and decompilation return jobs immediately. Poll `reko_get_job` until
+its state is `Completed`, `Failed`, or `Cancelled`. After a successful scan,
+procedure pages are available; source and generated outputs require completed
+decompilation. Call `reko_decompile` to finish a scanned session or to run the
+entire pipeline on a new session. Follow `nextOffset` when reading pages.
 
 ## Independently attached clients
 
@@ -169,6 +310,8 @@ without those inputs, but procedure reconstruction, memory, disassembly and
 edits produce `InputChanged` if a reference is missing or changed. Reopen the
 input to analyze a new version. Loaded engine object graphs are reconstructed
 lazily, not serialized into the wire protocol or eagerly reanalyzed at startup.
+Completed scans are restored as scanned sessions; finishing them reconstructs
+the scan from unchanged inputs before continuing.
 
 Jobs that were queued or running when the host stopped are restored as failed,
 with an explicit interrupted-job error. They are not silently resumed. Corrupt
@@ -204,22 +347,31 @@ ELF64, raw x86-32/x86-64, and multi-program projects. The format catalog lists
 configured identifiers, not a certification of every loader, native plugin,
 script interpreter or architecture.
 
-There is one job per session; reopen a binary to retry. Engine work is serialized
+There is one active job per session; a completed scan can be followed by a
+decompilation job. Reopen a binary to retry a failed or cancelled job. Engine work is serialized
 and cancellation is cooperative, not a forced thread abort. Closing one frontend
 does not cancel other clients' jobs while the host remains running.
 
-Output limits are 16 MiB per file and 64 MiB per session. Procedure pages contain
-at most 200 entries; output reads contain at most 65,536 UTF-16 characters.
+Output limits are 16 MiB per file and 64 MiB per session. Procedure, call-graph,
+import, and resource metadata pages contain at most 200 entries; output reads contain at
+most 65,536 UTF-16 characters.
 Memory reads contain at most 4,096 bytes and are restricted to byte-addressable
 regions; disassembly pages contain at most 200 instructions. Unmapped addresses
 and unsupported storage units produce explicit errors.
 Chunks keep Unicode surrogate pairs intact; always follow `nextOffset` rather
 than adding the requested count. An offset in the middle of a pair, or count 1
 when the next character requires a pair, produces `InvalidRange`.
-There is no session eviction or overall memory quota yet. Syntax highlighting,
-graphs, search, signature/type editing, richer memory presentation and complete
-Windows Forms workflow parity remain Phase 3. Native plugin deployment is still
-the existing engine bundle's responsibility.
+Memory search is limited to 64 MiB and 10,000 hits per request. Procedure
+signature editing covers C function declarations, not arbitrary type-library or
+global-data editing. Resources are shown as bytes rather than specialized image,
+audio, or structured-resource previews. Call graphs use a simple grid layout,
+not a full graph-layout engine. Diagnostics navigation currently handles
+address locations. Syntax highlighting, general type editing, full image maps
+and additional Windows Forms dialogs remain unfinished Phase 3 requirements.
+The Forms browser's Create Segment and Edit Segments commands discard their
+input in Windows Forms and are not ported. See the parity table in the architecture
+plan; this application is not yet a complete replacement for Windows Forms.
+Native plugin deployment is still the existing engine bundle's responsibility.
 
 ## Validate
 
@@ -239,5 +391,10 @@ exact replay expiry, raw formats and multiple programs, persistence and changed
 input rejection, real reconnect/resynchronization, corrupt-store handling,
 single-writer ownership, interrupted-job recovery, rejection of new jobs during
 shutdown, rendered source/disassembly/memory views, MCP edits, and both
-frontend-exit policies. All 20 cases pass in Debug and Release. No desktop display
-is required for the tests.
+frontend-exit policies. Phase 3 cases cover memory search, call-graph queries,
+signature editing, resource APIs, persisted options/edits, and the docked UI
+workflow; shortcut bindings and named controls support keyboard and accessibility.
+Additional cases cover project save/reopen with edits, native PE imports/resources,
+synchronized memory/history, and bounded paging over a 4 MiB input. Headless
+checks do not replace desktop accessibility or full parity validation.
+No desktop display is required.

@@ -45,6 +45,68 @@
                 "test",
                 "src/UnitTests/bin/x64/Debug/Reko.UnitTests.dll",
             ]
+		},
+		{
+			"label": "build Reko engine runtime",
+			"type": "shell",
+			"command": "./build.sh",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "build Modern frontends",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"build",
+				"src/Modern/Reko.Modern.slnx",
+				"--configuration",
+				"Release"
+			],
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": "$msCompile"
+		},
+		{
+			"label": "build Modern launch prerequisites",
+			"dependsOn": [
+				"build Reko engine runtime",
+				"build Modern frontends"
+			],
+			"dependsOrder": "sequence"
+		},
+		{
+			"label": "launch Modern MCP and GUI",
+			"type": "process",
+			"command": "dotnet",
+			"args": [
+				"run",
+				"--no-build",
+				"--project",
+				"src/Modern/Host/Reko.Modern.Host.csproj",
+				"--configuration",
+				"Release",
+				"--",
+				"--engine-directory",
+				"${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0",
+				"--frontend",
+				"mcp",
+				"--frontend",
+				"avalonia"
+			],
+			"dependsOn": "build Modern frontends",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated",
+				"focus": false
+			},
+			"problemMatcher": []
 		}
 	]
 }

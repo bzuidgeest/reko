@@ -129,7 +129,48 @@ ownership/corruption, interrupted-job recovery, rendered source/disassembly/memo
 and real frontend lifecycle checks. All 20 pass in both Debug and Release, and
 the complete modern solution builds in Release.
 
-This is intentionally not a complete Windows Forms port. Syntax highlighting,
-graphs, search, type/signature editing, full workflow parity, and overall
-session-memory management remain future work. The host still requires an
-existing command-line plugin runtime instead of a new packaging pipeline.
+**Phase 3 is in progress, not complete.** Exposing a workflow as a button or
+plain-text document does not establish Windows Forms functional parity.
+The reference surface includes the Forms shell, its command routing, all panes,
+context menus, dialogs, visualizers, and project lifecycle operations.
+
+Logic that Windows Forms ran in the UI and that any frontend needs now runs in
+the host or engine. The visualizers moved from `Reko.Gui` to
+`Reko.Core.Visualizers`, and `HungarianParser` moved to `Reko.Core.Types`.
+Image-map classification, typed data dumps, pointer following, type and
+procedure marking, pattern search, instruction rendering with navigable
+operands, signature validation, procedure filters and sorting, and staged user
+edits are host operations available to every client.
+
+The reference inventory was taken from the
+[Forms shell](../src/UserInterfaces/WindowsForms/Forms/MainForm.Designer.cs),
+[menu definitions](../src/Gui/decompiler-menus.xml),
+[shell command routing](../src/Gui/Forms/MainFormInteractor.cs),
+[low-level workspace](../src/UserInterfaces/WindowsForms/Controls/LowLevelView.Designer.cs),
+[memory actions](../src/UserInterfaces/WindowsForms/LowLevelViewInteractor.cs),
+[code actions](../src/UserInterfaces/WindowsForms/CombinedCodeViewInteractor.cs),
+and the Forms pane, resource, search, procedure, and dialog implementations.
+
+| Forms surface | Current Modern implementation | Remaining parity work |
+| --- | --- | --- |
+| Main workspace | Project/procedure tools on the left; document tabs centrally; Diagnostics, Find results, Call graph, Console below; floating panes; Forms File/Windows/Help menus including Save, Save As, Close project, New script, assembler input, Cascade/Tile (Dock MDI), Close All Windows, About; window title; light/dark/system themes; persisted window, full dock layout, pinned/floating tools, document mode and reopened documents | None for this surface (analysis restart is tracked under Analysis) |
+| Project browser | Forms hierarchy: project inputs, program architecture/platform, segments with paged procedures and global variables, resources, imports, call graph and outputs; Enter/double-click activation; properties; program properties (platform, heuristics, output policy, on-load script); script editing; Load symbols; procedure context commands (go to address, what points here, call hierarchy, rename, signature, register values); recent inputs and file drop; add/remove of original and added binary, metadata and script inputs before analysis | None for this surface. Forms Create/Edit Segment commands discard their input and are intentionally not ported |
+| Project save/load | Open Reko projects; revision-checked Save and Save As through ProjectSaver, including safe in-place overwrite that rebases pending edits and fingerprints; shared close that deletes host caches | Assembler sessions cannot be saved because the engine project loader lacks assembler inputs |
+| Procedures | Paged list with host-side name/address filtering, root/leaf call-graph filters and address/name/segment sorting; segment column; source/memory/disassembly navigation; rename; Edit Procedure dialog (name, signature with host validation, decompile flag, characteristics, varargs parser); debug tracing `(D)`; what points here, call hierarchy and register values | Control-flow-graph documents (tracked under Graphs) |
+| Memory View | One workspace per program: whole-image code/data/unknown map with zoom and location marker; addressed hex/text rows shaded by classification with procedure labels and mouse/keyboard byte-range selection; synchronized disassembly with links, architecture choice, PC-relative and base-instruction rendering; ASCII/code-data/heat-map visualizers; bounded pages with previous/next and back/forward history | None for this surface |
+| Memory/disassembly editing | Copy (typed data dump), follow pointer, mark procedure entry, mark Hungarian types, edit signature at procedure starts, find selected pattern, text encoding; per-instruction register values and terminating call sites; all edits shared, persisted, saved and replayed at their analysis stage | Annotations (a no-op in Windows Forms), jump tables and declaration/comment editing in code views |
+| Decompiled documents | Paged read-only C/header/disassembly documents | Syntax-colored spans, clickable references, code/CFG switching, comments, labels and declaration editing |
+| Graphs | Clickable call-graph nodes and directed edges; keyboard navigation; accessible companion procedure list | CFG documents, graph layout/zoom, callers/callees-focused views |
+| Resources/imports | Hierarchical loader resources and paged hex documents; imports address/module/name list with memory navigation | Image/audio/dialog/string-table previews, resource editors and import sorting |
+| Search | Bounded UTF-8/hex search, paged results, F8/Shift+F8 navigation; full-project procedure name/address filtering; find what points here (pointer, call and jump references); Forms byte-pattern search | String discovery and additional search modes |
+| Diagnostics/output | Address navigation, severity/location/message list and activity console | Diagnostic filters and additional code/file location navigators |
+| Analysis | All-in-one decompilation or separate persisted scan and finish jobs; cooperative cancellation, resource extraction option | Restart and intermediate data-flow/type phases, additional program/processor/platform options |
+| Types/dialogs | Raw-image settings and procedure C declarations | General types/structures/globals, segment editing, symbol sources, archives, assembler, preferences and key bindings |
+
+Shared project data remains in the serialized host worker; documents, tree
+expansion, navigation history, theme and docking state remain frontend-only.
+Tests cover actual PE imports/resources, save/reopen with edits, failed-navigation
+history, dock reset retaining memory documents, and bounded 1,024-byte views of
+a 4 MiB input. These checks do not certify full desktop accessibility, graph
+scaling, or Windows Forms parity. The pending cells remain Phase 3 requirements,
+not features excluded by redefining the phase.

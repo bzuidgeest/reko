@@ -20,7 +20,7 @@
 
 using Reko.Core.Types;
 
-namespace Reko.Gui
+namespace Reko.Core.Types
 {
     /// <summary>
     /// Parses "hungarian strings" into DataTypes.
@@ -120,6 +120,9 @@ Some examples:
 
 
      */
+    /// <summary>
+    /// Parses the Hungarian-notation type descriptions described above into data types.
+    /// </summary>
     public class HungarianParser
     {
         private string str;
@@ -132,6 +135,11 @@ Some examples:
             this.i = 0;
         }
 
+        /// <summary>
+        /// Parses a Hungarian-notation type description.
+        /// </summary>
+        /// <param name="hungarianString">The type description.</param>
+        /// <returns>The described data type, or null if the description is invalid.</returns>
         public static DataType? Parse(string hungarianString)
         {
             if (hungarianString is null)

@@ -24,7 +24,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Reko.Core.Memory;
 using Reko.Gui;
-using Reko.Gui.Visualizers;
+using Reko.Core.Visualizers;
 using Reko.UserInterfaces.AvaloniaUI.Controls;
 using System;
 using System.Collections.ObjectModel;

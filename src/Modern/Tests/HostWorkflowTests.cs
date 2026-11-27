@@ -146,6 +146,276 @@ public sealed class HostWorkflowTests
         Assert.That(Directory.GetFiles(directory, "*.c"), Is.Empty, "Output must not be written beside the input binary.");
     }
 
+    [Test]
+    public async Task ScanAndFinishAreSharedAndPreserveProcedureIdentity()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var session = await client.OpenBinaryAsync(binary, timeout.Token);
+        var second = new HostClient(connection);
+        var before = await second.GetStateAsync(timeout.Token);
+        var scan = await client.ScanAsync(session.Id, timeout.Token);
+        var scanned = await second.WaitForJobAsync(scan.Id, timeout.Token);
+        Assert.That(scanned.State, Is.EqualTo(JobState.Completed), scanned.Error);
+        session = await second.GetSessionAsync(session.Id, timeout.Token);
+        Assert.That(session.AnalysisStage, Is.EqualTo(AnalysisStage.Scanned));
+        var procedures = await second.GetProceduresAsync(session.Id, token: timeout.Token);
+        Assert.That(procedures.Total, Is.GreaterThan(0));
+        var stale = Assert.ThrowsAsync<HostException>(() => second.GetProceduresAsync(
+            new ProcedureRequest(session.Id, ExpectedRevision: session.Revision - 1), timeout.Token));
+        Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+        var early = Assert.ThrowsAsync<HostException>(() => second.ListOutputsAsync(session.Id));
+        Assert.That(early!.Code, Is.EqualTo("NotReady"));
+        var duplicate = Assert.ThrowsAsync<HostException>(() => second.ScanAsync(session.Id));
+        Assert.That(duplicate!.Code, Is.EqualTo("AlreadyStarted"));
+        var changes = await second.GetChangesAsync(new(before.InstanceId, before.Sequence, WaitMilliseconds: 0), timeout.Token);
+        Assert.That(changes.Changes.Any(change => change.SessionId == session.Id && change.Kind == "JobCompleted"), Is.True);
+
+        var finish = await second.DecompileAsync(session.Id, timeout.Token);
+        var completed = await client.WaitForJobAsync(finish.Id, timeout.Token);
+        Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
+        var oldScan = await second.GetJobAsync(scan.Id, timeout.Token);
+        Assert.That(oldScan.State, Is.EqualTo(scanned.State));
+        Assert.That(oldScan.Stage, Is.EqualTo(scanned.Stage));
+        Assert.That(oldScan.Diagnostics, Is.EqualTo(scanned.Diagnostics));
+        Assert.That((await client.GetSessionAsync(session.Id, timeout.Token)).AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
+        var finished = await client.GetProceduresAsync(session.Id, token: timeout.Token);
+        foreach (var procedure in procedures.Items)
+            Assert.That(finished.Items.Any(item => item.Address == procedure.Address && item.Id == procedure.Id), Is.True);
+        Assert.That(await client.ListOutputsAsync(session.Id, timeout.Token), Is.Not.Empty);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ScannedSessionSurvivesRestartAndCanFinish(bool saveBeforeFinish)
+    {
+        var store = Path.Combine(directory, $"scanned-{Guid.NewGuid():N}");
+        SessionInfo session;
+        ProcedureInfo procedure;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            var scan = first.StartScan(session.Id);
+            while (first.GetJob(scan.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+            var result = first.GetJob(scan.Id);
+            Assert.That(result.State, Is.EqualTo(JobState.Completed), result.Error);
+            session = first.GetSession(session.Id);
+            procedure = first.GetProcedures(new(session.Id)).Items.First();
+        }
+        await using var second = new SessionManager(runtime!, store);
+        Assert.That(second.GetSession(session.Id).AnalysisStage, Is.EqualTo(AnalysisStage.Scanned));
+        Assert.That(second.GetProcedures(new(session.Id)).Items.Select(item => item.Id), Does.Contain(procedure.Id));
+        if (saveBeforeFinish)
+        {
+            var path = Path.Combine(directory, $"scanned-project-{Guid.NewGuid():N}.dcproject");
+            var saved = await second.SaveProjectAsync(new(session.Id, path, session.Revision));
+            Assert.That(File.Exists(saved.Path), Is.True);
+        }
+        var finish = second.Start(session.Id);
+        while (second.GetJob(finish.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+        var completed = second.GetJob(finish.Id);
+        Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
+        Assert.That(second.GetSession(session.Id).AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
+        Assert.That(second.GetProcedures(new(session.Id)).Items.Select(item => item.Id), Does.Contain(procedure.Id));
+        Assert.That(second.ListOutputs(session.Id), Is.Not.Empty);
+    }
+
+    [Test]
+    public async Task ScannedSessionRetainsCachedProceduresIfInputChanges()
+    {
+        var store = Path.Combine(directory, $"scanned-changed-{Guid.NewGuid():N}");
+        var input = Path.Combine(directory, $"scanned-changed-{Guid.NewGuid():N}.elf");
+        File.Copy(binary, input);
+        SessionInfo session;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(input);
+            var scan = first.StartScan(session.Id);
+            while (first.GetJob(scan.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+            Assert.That(first.GetJob(scan.Id).State, Is.EqualTo(JobState.Completed));
+        }
+        File.WriteAllBytes(input, [0]);
+        await using var second = new SessionManager(runtime!, store);
+        Assert.That(second.GetProcedures(new(session.Id)).Items, Is.Not.Empty);
+        var finish = second.Start(session.Id);
+        while (second.GetJob(finish.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+        Assert.That(second.GetJob(finish.Id).State, Is.EqualTo(JobState.Failed));
+        Assert.That(second.GetJob(finish.Id).Error, Does.Contain("changed"));
+        Assert.That(second.GetProcedures(new(session.Id)).Items, Is.Not.Empty);
+    }
+
+    [Test]
+    public async Task LegacyCompletedSessionRestoresAsCompleted()
+    {
+        var store = Path.Combine(directory, $"legacy-{Guid.NewGuid():N}");
+        SessionInfo session;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            var job = first.Start(session.Id);
+            while (first.GetJob(job.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+            Assert.That(first.GetJob(job.Id).State, Is.EqualTo(JobState.Completed));
+        }
+        var path = Path.Combine(store, session.Id.ToString("N"), "session.json");
+        var manifest = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        manifest.Remove("savedAnalysisStage");
+        manifest["info"]!.AsObject().Remove("analysisStage");
+        File.WriteAllText(path, manifest.ToJsonString(WireProtocol.Json));
+        await using var second = new SessionManager(runtime!, store);
+        Assert.That(second.GetSession(session.Id).AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
+        Assert.That(second.ListOutputs(session.Id), Is.Not.Empty);
+    }
+
+    [Test]
+    public async Task ProjectInputEditsAreRevisionCheckedPersistedAndExported()
+    {
+        var store = Path.Combine(directory, $"project-edits-{Guid.NewGuid():N}");
+        var secondBinary = Path.Combine(directory, $"second-{Guid.NewGuid():N}.elf");
+        var metadata = Path.Combine(directory, $"metadata-{Guid.NewGuid():N}.xml");
+        var script = Path.Combine(directory, $"script-{Guid.NewGuid():N}.py");
+        var projectPath = Path.Combine(directory, $"edited-{Guid.NewGuid():N}.dcproject");
+        var noScriptProject = Path.Combine(directory, $"no-script-{Guid.NewGuid():N}.dcproject");
+        var invalidBinary = Path.Combine(directory, $"invalid-{Guid.NewGuid():N}.elf");
+        File.Copy(binary, secondBinary);
+        File.WriteAllText(invalidBinary, "not a binary");
+        File.WriteAllText(metadata, "<?xml version=\"1.0\"?><library xmlns=\"http://schemata.jklnet.org/Decompiler\" />");
+        File.WriteAllText(script, "pass\n");
+        SessionInfo session;
+        Guid secondId;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            var before = first.GetState();
+            var originalId = session.Programs.Single().Id;
+            session = await first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Binary, secondBinary, true, session.Revision));
+            Assert.That(session.Programs, Has.Count.EqualTo(2));
+            Assert.That(session.Programs[0].Id, Is.EqualTo(originalId));
+            secondId = session.Programs[1].Id;
+            var stale = Assert.ThrowsAsync<RequestException>(() =>
+                first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Metadata, metadata, true, session.Revision - 1)));
+            Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+            var duplicate = Assert.ThrowsAsync<RequestException>(() =>
+                first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Binary, secondBinary, true, session.Revision)));
+            Assert.That(duplicate!.Code, Is.EqualTo("DuplicateProjectInput"));
+            session = await first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Metadata, metadata, true, session.Revision));
+            var invalid = Assert.ThrowsAsync<RequestException>(() =>
+                first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Binary, invalidBinary, true, session.Revision)));
+            Assert.That(invalid!.Code, Is.EqualTo("UnsupportedInput"));
+            Assert.That(first.GetSession(session.Id).Revision, Is.EqualTo(session.Revision));
+            Assert.That((await first.GetProjectDetailsAsync(new(session.Id))).Programs, Has.Count.EqualTo(2));
+            session = first.GetSession(session.Id);
+            await first.SaveProjectAsync(new(session.Id, noScriptProject, session.Revision));
+            session = first.GetSession(session.Id);
+            var originalProject = await first.OpenAsync(noScriptProject);
+            var withoutMetadata = await first.EditProjectInputAsync(
+                new(originalProject.Id, ProjectInputKind.Metadata, metadata, false, originalProject.Revision));
+            Assert.That((await first.GetProjectDetailsAsync(new(withoutMetadata.Id))).MetadataFiles, Is.Empty);
+            Assert.That(File.ReadAllText(noScriptProject), Does.Contain(Path.GetFileName(metadata)), "Editing must not rewrite the project file.");
+            var originalBinary = await first.EditProjectInputAsync(
+                new(originalProject.Id, ProjectInputKind.Binary, binary, false, withoutMetadata.Revision));
+            Assert.That(originalBinary.Programs.Single().Id, Is.EqualTo(originalProject.Programs[1].Id), "Removing a program must keep the other program IDs.");
+            Assert.That((await first.GetProjectDetailsAsync(new(originalProject.Id))).Programs.Single().Path, Is.EqualTo(secondBinary));
+            session = await first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Script, script, true, session.Revision));
+            var details = await first.GetProjectDetailsAsync(new(session.Id));
+            Assert.That(details.MetadataFiles, Does.Contain(metadata));
+            Assert.That(details.ScriptFiles, Does.Contain(script));
+            await first.SaveProjectAsync(new(session.Id, projectPath, session.Revision));
+            session = first.GetSession(session.Id);
+            var exported = await first.OpenAsync(projectPath);
+            var exportedDetails = await first.GetProjectDetailsAsync(new(exported.Id));
+            Assert.That(exportedDetails.Programs, Has.Count.EqualTo(2));
+            Assert.That(exportedDetails.MetadataFiles, Does.Contain(metadata));
+            Assert.That(exportedDetails.ScriptFiles, Does.Contain(script));
+            var unscripted = await first.EditProjectInputAsync(new(exported.Id, ProjectInputKind.Script, script, false, exported.Revision));
+            Assert.That((await first.GetProjectDetailsAsync(new(unscripted.Id))).ScriptFiles, Is.Empty);
+            session = await first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Script, script, false, session.Revision));
+            session = await first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Binary, binary, false, session.Revision));
+            Assert.That(session.Programs.Single().Id, Is.EqualTo(secondId));
+            var changes = await first.GetChangesAsync(new(before.InstanceId, before.Sequence, WaitMilliseconds: 0), CancellationToken.None);
+            Assert.That(changes.Changes.Count(item => item.Kind == "ProjectInputsChanged" && item.SessionId == session.Id), Is.EqualTo(5));
+            var last = Assert.ThrowsAsync<RequestException>(() =>
+                first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Binary, secondBinary, false, session.Revision)));
+            Assert.That(last!.Code, Is.EqualTo("InvalidProject"));
+        }
+        File.Delete(script);
+        await using var restored = new SessionManager(runtime!, store);
+        var restoredSession = restored.GetSession(session.Id);
+        Assert.That(restoredSession.Programs.Single().Id, Is.EqualTo(secondId));
+        var restoredDetails = await restored.GetProjectDetailsAsync(new(session.Id));
+        Assert.That(restoredDetails.Programs.Single().Path, Is.EqualTo(secondBinary));
+        Assert.That(restoredDetails.MetadataFiles, Does.Contain(metadata));
+        Assert.That(restoredDetails.ScriptFiles, Is.Empty);
+        var job = restored.Start(session.Id);
+        while (restored.GetJob(job.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+        Assert.That(restored.GetJob(job.Id).State, Is.EqualTo(JobState.Completed), restored.GetJob(job.Id).Error);
+        var locked = Assert.ThrowsAsync<RequestException>(() =>
+            restored.EditProjectInputAsync(new(session.Id, ProjectInputKind.Metadata, metadata, false, restored.GetSession(session.Id).Revision)));
+        Assert.That(locked!.Code, Is.EqualTo("AnalysisStarted"));
+        Assert.That(File.Exists(binary), Is.True, "Removing an input must never delete it.");
+        Assert.That(File.ReadAllText(projectPath), Does.Contain(Path.GetFileName(secondBinary)).And.Contain(Path.GetFileName(metadata)));
+    }
+
+    [Test]
+    public async Task ChangedProjectInputIsRejectedAfterRestart()
+    {
+        var store = Path.Combine(directory, $"project-hashes-{Guid.NewGuid():N}");
+        var metadata = Path.Combine(directory, $"metadata-{Guid.NewGuid():N}.xml");
+        File.WriteAllText(metadata, "<?xml version=\"1.0\"?><library xmlns=\"http://schemata.jklnet.org/Decompiler\" />");
+        SessionInfo session;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            session = await first.EditProjectInputAsync(new(session.Id, ProjectInputKind.Metadata, metadata, true, session.Revision));
+        }
+        File.AppendAllText(metadata, "\n");
+        await using var restored = new SessionManager(runtime!, store);
+        var changed = Assert.ThrowsAsync<RequestException>(() => restored.GetProjectDetailsAsync(new(session.Id)));
+        Assert.That(changed!.Code, Is.EqualTo("InputChanged"));
+        Assert.That(restored.GetSession(session.Id).Revision, Is.EqualTo(session.Revision));
+    }
+
+    [Test]
+    public async Task HostProvidesSearchCallGraphResourcesAndRevisionCheckedSignatureEditing()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var session = await client.OpenBinaryAsync(binary, timeout.Token);
+        session = await client.SetAnalysisOptionsAsync(
+            new(session.Id, new(ExtractResources: true), session.Revision), timeout.Token);
+        Assert.That(session.AnalysisOptions?.ExtractResources, Is.True);
+        var job = await client.DecompileAsync(session.Id, timeout.Token);
+        var completed = await client.WaitForJobAsync(job.Id, timeout.Token);
+        Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
+        session = await client.GetSessionAsync(session.Id, timeout.Token);
+        var procedure = (await client.GetProceduresAsync(session.Id, token: timeout.Token)).Items.First();
+
+        var search = await client.SearchMemoryAsync(
+            new(session.Id, procedure.ProgramId, "hex:B82A000000C3", Count: 1, ExpectedRevision: session.Revision), timeout.Token);
+        Assert.That(search.Items, Has.Count.EqualTo(1));
+        Assert.That(search.Items[0].Address, Is.EqualTo(procedure.Address));
+        Assert.That(search.Total, Is.EqualTo(1));
+
+        var graph = await client.GetCallGraphAsync(
+            new(session.Id, procedure.ProgramId, Count: 1, ExpectedRevision: session.Revision), timeout.Token);
+        Assert.That(graph.Nodes.Select(node => node.ProcedureId), Does.Contain(procedure.Id));
+
+        var resources = await client.GetResourcesAsync(new(session.Id, procedure.ProgramId, ExpectedRevision: session.Revision), timeout.Token);
+        Assert.That(resources.Items, Is.Not.Null);
+        var unknownResource = Assert.ThrowsAsync<HostException>(() => client.ReadResourceAsync(
+            new(session.Id, procedure.ProgramId, Guid.NewGuid()), timeout.Token));
+        Assert.That(unknownResource!.Code, Is.EqualTo("UnknownResource"));
+
+        var declaration = $"int {procedure.Name}(void)";
+        session = await client.EditProcedureSignatureAsync(
+            new(session.Id, procedure.Id, declaration, session.Revision), timeout.Token);
+        Assert.That(session.Revision, Is.GreaterThan(2));
+        var detail = await client.GetProcedureAsync(
+            new(session.Id, procedure.Id, ExpectedRevision: session.Revision), timeout.Token);
+        Assert.That(detail.Procedure.Signature, Is.EqualTo(declaration));
+        Assert.That(detail.Source.Text, Does.Contain("int"));
+        var stale = Assert.ThrowsAsync<HostException>(() => client.EditProcedureSignatureAsync(
+            new(session.Id, procedure.Id, declaration, session.Revision - 1), timeout.Token));
+        Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task McpAdapterExposesTheHostWorkflowOverStdio(bool launchThroughHost)
@@ -170,9 +440,20 @@ public sealed class HostWorkflowTests
         });
         await using var mcp = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
         var tools = await mcp.ListToolsAsync(cancellationToken: timeout.Token);
-        Assert.That(tools.Select(tool => tool.Name), Does.Contain("reko_open_binary"));
+        Assert.That(tools.Select(tool => tool.Name), Does.Contain("reko_open_binary")
+            .And.Contain("reko_search_memory").And.Contain("reko_call_graph")
+            .And.Contain("reko_edit_procedure_signature").And.Contain("reko_list_resources")
+            .And.Contain("reko_save_project").And.Contain("reko_list_imports").And.Contain("reko_scan"));
         var session = await Invoke<SessionInfo>("reko_open_binary", new Dictionary<string, object?> { ["path"] = binary });
-        var job = await Invoke<JobInfo>("reko_decompile", new Dictionary<string, object?> { ["sessionId"] = session.Id });
+        var job = await Invoke<JobInfo>("reko_scan", new Dictionary<string, object?> { ["sessionId"] = session.Id });
+        while (job.State is JobState.Queued or JobState.Running)
+        {
+            await Task.Delay(100, timeout.Token);
+            job = await Invoke<JobInfo>("reko_get_job", new Dictionary<string, object?> { ["jobId"] = job.Id });
+        }
+        Assert.That(job.State, Is.EqualTo(JobState.Completed), job.Error);
+        Assert.That((await Invoke<ProcedurePage>("reko_list_procedures", new() { ["sessionId"] = session.Id })).Items, Is.Not.Empty);
+        job = await Invoke<JobInfo>("reko_decompile", new Dictionary<string, object?> { ["sessionId"] = session.Id });
         while (job.State is JobState.Queued or JobState.Running)
         {
             await Task.Delay(100, timeout.Token);
@@ -205,6 +486,11 @@ public sealed class HostWorkflowTests
             ["expectedRevision"] = renamed.Revision
         });
         Assert.That(detail.Source.Text, Does.Contain("mcp_answer"));
+        var filtered = await Invoke<ProcedurePage>("reko_list_procedures", new()
+        {
+            ["sessionId"] = session.Id, ["filter"] = "MCP_ANSWER", ["expectedRevision"] = renamed.Revision
+        });
+        Assert.That(filtered.Items.Select(item => item.Id), Does.Contain(procedure.Id));
         var memory = await Invoke<MemoryChunk>("reko_read_memory", new()
         {
             ["sessionId"] = session.Id,
@@ -369,12 +655,15 @@ public sealed class HostWorkflowTests
         await using (var first = new SessionManager(runtime!, store))
         {
             session = await first.OpenAsync(input);
+            session = first.SetAnalysisOptions(new(session.Id, new(ExtractResources: true), session.Revision));
             var job = first.Start(session.Id);
             while (first.GetJob(job.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
             Assert.That(first.GetJob(job.Id).State, Is.EqualTo(JobState.Completed));
             session = first.GetSession(session.Id);
             procedure = first.GetProcedures(new(session.Id)).Items.First();
             session = await first.RenameProcedureAsync(new(session.Id, procedure.Id, "persisted_answer", session.Revision));
+            session = await first.EditProcedureSignatureAsync(
+                new(session.Id, procedure.Id, "int persisted_answer(void)", session.Revision));
             output = first.ListOutputs(session.Id).First(item => item.Name.EndsWith(".c"));
             oldState = first.GetState();
         }
@@ -382,6 +671,7 @@ public sealed class HostWorkflowTests
         await using var second = new SessionManager(runtime!, store);
         Assert.That(second.GetSession(session.Id), Is.EqualTo(session).Using<SessionInfo>((left, right) =>
             left.Id == right.Id && left.Revision == right.Revision));
+        Assert.That(second.GetSession(session.Id).AnalysisOptions?.ExtractResources, Is.True);
         Assert.That(second.GetOutput(new(session.Id, output.Id)).Text, Does.Contain("persisted_answer"));
         var changes = await second.GetChangesAsync(new(oldState.InstanceId, oldState.Sequence, WaitMilliseconds: 0), CancellationToken.None);
         Assert.That(changes.RequiresSnapshot, Is.True);
@@ -394,7 +684,9 @@ public sealed class HostWorkflowTests
         {
             var restored = await second.GetProcedureAsync(new(session.Id, procedure.Id));
             Assert.That(restored.Procedure.Id, Is.EqualTo(procedure.Id));
+            Assert.That(restored.Procedure.Signature, Is.EqualTo("int persisted_answer(void)"));
             Assert.That(restored.Source.Text, Does.Contain("persisted_answer"));
+            Assert.That(restored.Source.Text, Does.Contain("int"));
         }
     }
 
@@ -567,8 +859,20 @@ public sealed class HostWorkflowTests
         window.Show();
         try
         {
+            Assert.That(window.KeyBindings.Select(binding => binding.Gesture.ToString()),
+                Does.Contain("Ctrl+O").And.Contain("Ctrl+F").And.Contain("F5"));
             await model.ConnectAsync();
             await model.OpenCommand.ExecuteAsync(null);
+            var project = model.ProjectNodes.Single(node => node.SessionId == model.SelectedSession!.Id);
+            Assert.That(project.Children.Single(node => node.Kind == "Program").Children.Select(node => node.Kind),
+                Does.Contain("Segments").And.Contain("Resources").And.Contain("Imports"));
+            await model.ScanCommand.ExecuteAsync(null);
+            Assert.That(model.Status, Does.StartWith("Scanned"), model.Status);
+            Assert.That(model.Procedures.Count, Is.GreaterThan(0));
+            model.SelectedProcedure = model.Procedures.First();
+            Assert.That(model.OpenProcedureCommand.CanExecute(null), Is.False);
+            await model.NavigateProcedureCommand.ExecuteAsync(null);
+            Assert.That(model.OpenDocuments.Any(document => document.Text.Contains("mov", StringComparison.Ordinal)), Is.True);
             await model.DecompileCommand.ExecuteAsync(null);
             Assert.That(model.Status, Does.StartWith("Completed"), model.Status);
             Assert.That(model.Procedures.Count, Is.GreaterThan(0));
@@ -585,12 +889,977 @@ public sealed class HostWorkflowTests
             global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.That(window.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text?.Contains("mov", StringComparison.Ordinal) == true), Is.True);
             await model.MemoryCommand.ExecuteAsync(null);
+            var memory = model.OpenDocuments.OfType<MemoryDocument>().Single();
+            Assert.That(memory.Disassembly, Does.Contain("mov"));
+            Assert.That(memory.Text, Does.Contain(model.SelectedProcedure!.Address));
+            Assert.That(memory.Regions, Is.Not.Empty);
             window.UpdateLayout();
             global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.That(window.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text?.Contains("B8 2A", StringComparison.Ordinal) == true), Is.True);
+            var hex = window.GetVisualDescendants().OfType<HexViewControl>().Single();
+            Assert.That(hex.Rows!.SelectMany(row => row.Bytes).Take(2), Is.EqualTo(new byte[] { 0xB8, 0x2A }));
+            Assert.That(hex.Bounds.Height, Is.GreaterThan(0));
             model.RenameText = "gui_answer";
             await model.RenameCommand.ExecuteAsync(null);
             Assert.That(model.Procedures.Select(procedure => procedure.Name), Does.Contain("gui_answer"), model.Status);
+            model.SearchQuery = "hex:B82A000000C3";
+            await model.SearchMemoryCommand.ExecuteAsync(null);
+            Assert.That(model.SearchHits, Is.Not.Empty, model.Status);
+            model.SelectedSearchHit = model.SearchHits.First();
+            await model.DisassemblyCommand.ExecuteAsync(null);
+            await model.LoadCallGraphCommand.ExecuteAsync(null);
+            Assert.That(model.CallGraphNodes.Select(node => node.ProcedureId), Does.Contain(model.SelectedProcedure!.Id));
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.That(window.GetVisualDescendants().OfType<CallGraphControl>(), Is.Not.Empty,
+                "Call graph must render as a navigable graph, not only text.");
+            await model.LoadResourcesCommand.ExecuteAsync(null);
+            Assert.That(model.Resources, Is.Not.Null);
+            model.SignatureText = "int gui_answer(void)";
+            await model.EditSignatureCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedProcedure!.Signature, Is.EqualTo(model.SignatureText));
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public async Task ProjectExportPreservesEditsAndProtectsReferencedInputs()
+    {
+        var session = await client.OpenBinaryAsync(binary);
+        var completed = await client.WaitForJobAsync((await client.DecompileAsync(session.Id)).Id);
+        Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
+        session = await client.GetSessionAsync(session.Id);
+        var procedure = (await client.GetProceduresAsync(session.Id)).Items.First();
+        session = await client.RenameProcedureAsync(new(session.Id, procedure.Id, "exported_answer", session.Revision));
+        session = await client.EditProcedureSignatureAsync(new(session.Id, procedure.Id, "int exported_answer(void)", session.Revision));
+        var path = Path.Combine(directory, "exported.dcproject");
+        var stale = Assert.ThrowsAsync<HostException>(() => client.SaveProjectAsync(new(session.Id, path, session.Revision - 1)));
+        Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+        Assert.That(File.Exists(path), Is.False);
+        var saved = await client.SaveProjectAsync(new(session.Id, path, session.Revision));
+        Assert.That(saved.Revision, Is.EqualTo(session.Revision + 1));
+        Assert.That((await client.GetSessionAsync(session.Id)).ProjectPath, Is.EqualTo(path));
+        Assert.That(File.ReadAllText(path), Does.Contain("exported_answer").And.Contain("int exported_answer(void)"));
+        var reopened = await client.OpenBinaryAsync(path);
+        completed = await client.WaitForJobAsync((await client.DecompileAsync(reopened.Id)).Id);
+        Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
+        var restored = (await client.GetProceduresAsync(reopened.Id)).Items.Single(item => item.Name == "exported_answer");
+        Assert.That((await client.GetProcedureAsync(new(reopened.Id, restored.Id))).Source.Text, Does.Contain("exported_answer"));
+        var before = File.ReadAllText(path);
+        var inUse = Assert.ThrowsAsync<HostException>(() => client.SaveProjectAsync(new(session.Id, null, saved.Revision)));
+        Assert.That(inUse!.Code, Is.EqualTo("InputInUse"));
+        Assert.That(File.ReadAllText(path), Is.EqualTo(before));
+    }
+
+    [Test]
+    public async Task ImportsAreLoadedFromRealPeAndRevisionChecked()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var session = await client.OpenBinaryAsync(Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe"));
+        var program = session.Programs.Single();
+        var page = await client.GetImportsAsync(new(session.Id, program.Id, Count: 1, ExpectedRevision: session.Revision));
+        Assert.That(page.Total, Is.GreaterThan(0));
+        Assert.That(page.Items, Has.Count.EqualTo(1));
+        Assert.That(page.Items[0].Name, Is.Not.Empty);
+        Assert.That(page.Items[0].Address, Is.Not.Empty);
+        var memory = await client.ReadMemoryAsync(new(session.Id, program.Id, page.Items[0].Address));
+        Assert.That(memory.Bytes, Is.Not.Empty);
+        if (page.NextOffset is { } offset)
+        {
+            var next = await client.GetImportsAsync(new(session.Id, program.Id, offset, Count: 1));
+            Assert.That(next.Items[0].Address, Is.Not.EqualTo(page.Items[0].Address));
+        }
+        var stale = Assert.ThrowsAsync<HostException>(() =>
+            client.GetImportsAsync(new(session.Id, program.Id, ExpectedRevision: session.Revision + 1)));
+        Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+        var invalid = Assert.ThrowsAsync<HostException>(() =>
+            client.GetImportsAsync(new(session.Id, program.Id, page.Total + 1)));
+        Assert.That(invalid!.Code, Is.EqualTo("InvalidRange"));
+    }
+
+    [AvaloniaTest]
+    public async Task MemoryWorkspaceNavigationIsLocalAndKeepsViewsSynchronized()
+    {
+        var window = new MainWindow();
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(binary));
+        window.DataContext = model;
+        window.Show();
+        try
+        {
+            await model.ConnectAsync();
+            await model.OpenCommand.ExecuteAsync(null);
+            var session = model.SelectedSession!;
+            var program = model.SelectedProgram!;
+            model.Address = "00400078";
+            await model.MemoryCommand.ExecuteAsync(null);
+            var document = model.OpenDocuments.OfType<MemoryDocument>().Single();
+            var first = document.Address;
+            Assert.That(document.Text, Does.Contain("B8 2A 00 00 00 C3"));
+            Assert.That(document.Disassembly, Does.Contain("mov"));
+            document.Address = "00400079";
+            await document.GoCommand!.ExecuteAsync(null);
+            var second = document.Address;
+            Assert.That(document.Text, Does.Contain(second));
+            Assert.That(document.Disassembly, Does.StartWith(second));
+            await document.BackCommand!.ExecuteAsync(null);
+            Assert.That(document.Address, Is.EqualTo(first));
+            Assert.That(document.Text, Does.Contain("B8 2A 00 00 00 C3"));
+            await document.ForwardCommand!.ExecuteAsync(null);
+            Assert.That(document.Address, Is.EqualTo(second));
+            var text = document.Text;
+            document.Address = "not-an-address";
+            await document.GoCommand.ExecuteAsync(null);
+            Assert.That(model.Diagnostics.Last().Severity, Is.EqualTo("error"));
+            Assert.That(document.Text, Is.EqualTo(text), "Failed navigation must retain the displayed page.");
+            await document.BackCommand.ExecuteAsync(null);
+            Assert.That(document.Address, Is.EqualTo(first), "Failed navigation must not create a history entry.");
+            Assert.That((await client.GetSessionAsync(session.Id)).Revision, Is.EqualTo(session.Revision),
+                "Navigation must not mutate shared project state.");
+            document.Factory!.FloatDockable(document);
+            Assert.That(model.OpenDocuments.OfType<MemoryDocument>().Single(), Is.SameAs(document));
+            model.ResetLayoutCommand.Execute(null);
+            Assert.That(model.OpenDocuments.OfType<MemoryDocument>().Single(), Is.SameAs(document));
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var hex = window.GetVisualDescendants().OfType<HexViewControl>().Single();
+            Assert.That(hex.Rows!.SelectMany(row => row.Bytes), Is.EqualTo(document.Bytes));
+            Assert.That(window.GetVisualDescendants().OfType<ImageMapControl>().Single().Map?.Segments, Is.Not.Empty);
+            Assert.That(window.GetVisualDescendants().OfType<VisualizerControl>().Single().Visualization?.Colors, Is.Not.Empty);
+            var rows = (await client.ReadMemoryAsync(new(session.Id, program.Id, first, Count: 6))).Rows!;
+            Assert.That(rows.Single().Address, Is.EqualTo(first));
+            Assert.That(rows.Single().Bytes, Is.EqualTo(document.Bytes));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ProjectBrowserNavigatesPeResourcesAndImports()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path));
+        await model.ConnectAsync();
+        await model.OpenCommand.ExecuteAsync(null);
+        var programNode = model.ProjectNodes.Single(node => node.SessionId == model.SelectedSession!.Id).Children.Single(node => node.Kind == "Program");
+        static IEnumerable<ProjectNode> Flatten(ProjectNode node) =>
+            new[] { node }.Concat(node.Children.SelectMany(Flatten));
+        var resource = Flatten(programNode).First(node => node.Kind == "Resource");
+        Assert.That(programNode.Children.Single(node => node.Kind == "Resources").Children.Any(node => node.Kind == "ResourceGroup"), Is.True);
+        var resources = programNode.Children.Single(node => node.Kind == "Resources");
+        resources.Children.Clear();
+        var more = new ProjectNode
+        {
+            Title = "Load more resources...", Kind = "MoreResources",
+            SessionId = model.SelectedSession!.Id, ProgramId = model.SelectedProgram!.Id, Item = 0
+        };
+        resources.Children.Add(more);
+        model.SelectedProjectNode = more;
+        await model.OpenProjectNodeCommand.ExecuteAsync(null);
+        Assert.That(resources.Children, Does.Not.Contain(more), model.Status);
+        resource = Flatten(resources).First(node => node.Kind == "Resource");
+        model.SelectedProjectNode = resource;
+        await model.OpenProjectNodeCommand.ExecuteAsync(null);
+        Assert.That(model.OpenDocuments.Any(document => document.Id.StartsWith("resource-", StringComparison.Ordinal) && document.Text.Length > 0), Is.True, model.Status);
+        model.SelectedProjectNode = programNode.Children.Single(node => node.Kind == "Imports");
+        await model.OpenProjectNodeCommand.ExecuteAsync(null);
+        var imports = model.OpenDocuments.OfType<ImportsDocument>().Single();
+        Assert.That(imports.Imports, Is.Not.Empty, model.Status);
+        imports.SelectedImport = imports.Imports.First();
+        await imports.NavigateCommand!.ExecuteAsync(null);
+        var memory = model.OpenDocuments.OfType<MemoryDocument>().Single();
+        Assert.That(memory.Address, Is.EqualTo(imports.SelectedImport.Address));
+        Assert.That(memory.Text, Does.StartWith(imports.SelectedImport.Address));
+    }
+
+    [AvaloniaTest]
+    public async Task ProjectBrowserAddsRemovesAndShowsPropertiesAcrossClients()
+    {
+        var added = Path.Combine(directory, $"browser-{Guid.NewGuid():N}.elf");
+        File.Copy(binary, added);
+        var chosen = binary;
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(chosen));
+        using var second = new MainViewModel(new HostClient(connection), () => Task.FromResult<string?>(null));
+        await model.ConnectAsync();
+        await model.OpenCommand.ExecuteAsync(null);
+        await second.ConnectAsync();
+        var id = model.SelectedSession!.Id;
+        second.SelectedSession = second.Sessions.Single(session => session.Id == id);
+        chosen = added;
+        await model.AddBinaryCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession!.Programs, Has.Count.EqualTo(2), model.Status);
+        await second.RefreshCommand.ExecuteAsync(null);
+        Assert.That(second.Sessions.Single(session => session.Id == id).Programs, Has.Count.EqualTo(2));
+        var root = model.ProjectNodes.Single(item => item.SessionId == id);
+        var node = root.Children.Last(item => item.Kind == "Program");
+        model.SelectedProjectNode = node;
+        await model.ProjectPropertiesCommand.ExecuteAsync(null);
+        Assert.That(model.OpenDocuments.Any(item => item.Text.Contains(added, StringComparison.Ordinal)), Is.True, model.Status);
+        await model.RemoveProjectInputCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession!.Programs, Has.Count.EqualTo(1), model.Status);
+        Assert.That(root.Children.Count(item => item.Kind == "Program"), Is.EqualTo(1));
+        Assert.That(model.OpenDocuments.Where(item => item.SessionId == id), Is.Empty);
+        await second.RefreshCommand.ExecuteAsync(null);
+        Assert.That(second.Sessions.Single(session => session.Id == id).Programs, Has.Count.EqualTo(1));
+        Assert.That(File.Exists(added), Is.True);
+    }
+
+    [AvaloniaTest]
+    public async Task WorkspacePersistsRecentInputsAndFullDockLayout()
+    {
+        var settings = Path.Combine(directory, $"workspace-{Guid.NewGuid():N}.json");
+        var raw = Path.Combine(directory, $"recent-{Guid.NewGuid():N}.raw");
+        File.WriteAllBytes(raw, [0xB8, 42, 0, 0, 0, 0xC3]);
+        var preferences = new WorkspacePreferences(settings);
+        preferences.UpdateWindow("Light", 1024, 700, false);
+        var oldTheme = global::Avalonia.Application.Current!.RequestedThemeVariant;
+        var selected = binary;
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(selected),
+            _ => Task.FromResult<RawImageOptions?>(new("x86-protected-32", "elf-neutral", "00400000", "00400000")),
+            preferences: preferences);
+        var window = new MainWindow(preferences) { DataContext = model };
+        window.Show();
+        Guid sessionId;
+        try
+        {
+            Assert.That(window.Width, Is.EqualTo(1024));
+            await model.ConnectAsync();
+            await model.OpenCommand.ExecuteAsync(null);
+            sessionId = model.SelectedSession!.Id;
+            await model.MemoryCommand.ExecuteAsync(null);
+            await model.DisassemblyCommand.ExecuteAsync(null);
+            var disassembly = model.OpenDocuments.Single(document => document.Id.StartsWith("disassembly-", StringComparison.Ordinal));
+            var content = (Dock.Model.Controls.IProportionalDock) model.Layout.VisibleDockables![0];
+            var explorer = (Dock.Model.Controls.IToolDock) content.VisibleDockables![0];
+            explorer.Proportion = 0.3;
+            model.ShowToolCommand.Execute("Memory");
+            model.ShowToolCommand.Execute("Search");
+            disassembly.Factory!.FloatDockable(disassembly);
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            model.ArrangeDocumentsCommand.Execute("Cascade");
+            Assert.That(((Dock.Model.Controls.IDocumentDock) model.OpenDocuments.OfType<MemoryDocument>().Single().Owner!).LayoutMode,
+                Is.EqualTo(Dock.Model.Core.DocumentLayoutMode.Mdi));
+            selected = raw;
+            await model.OpenRawCommand.ExecuteAsync(null);
+            Assert.That(model.RecentInputs.Select(item => item.Path), Is.EqualTo(new[] { raw, binary }));
+        }
+        finally
+        {
+            window.Close();
+            global::Avalonia.Application.Current!.RequestedThemeVariant = oldTheme;
+        }
+        var loaded = new WorkspacePreferences(settings);
+        Assert.That(loaded.Data.Theme, Is.EqualTo("Light"));
+        Assert.That(loaded.Data.Layout, Is.Not.Null);
+        Assert.That(loaded.Data.Layout!.Windows, Has.Count.EqualTo(1));
+        Assert.That(loaded.Data.RecentInputs[0].Raw?.Architecture, Is.EqualTo("x86-protected-32"));
+        using var reopened = new MainViewModel(client, () => Task.FromResult<string?>(null), preferences: loaded);
+        var restoredWindow = new MainWindow(loaded) { DataContext = reopened };
+        restoredWindow.Show();
+        try
+        {
+            await reopened.ConnectAsync();
+            var restoredContent = (Dock.Model.Controls.IProportionalDock) reopened.Layout.VisibleDockables![0];
+            var restoredExplorer = (Dock.Model.Controls.IToolDock) restoredContent.VisibleDockables![0];
+            var savedExplorer = loaded.Data.Layout!.Content.Children![0];
+            Assert.That(savedExplorer.Proportion, Is.GreaterThan(0.26), "The resized pane must be captured.");
+            Assert.That(restoredExplorer.Proportion, Is.EqualTo(savedExplorer.Proportion).Within(0.02));
+            Assert.That(restoredExplorer.ActiveDockable!.Id, Is.EqualTo("Memory"));
+            var memory = reopened.OpenDocuments.OfType<MemoryDocument>().Single(document => document.SessionId == sessionId);
+            Assert.That(memory.Text, Does.Contain("B8 2A 00 00 00 C3"), reopened.Activity);
+            Assert.That(((Dock.Model.Controls.IDocumentDock) memory.Owner!).LayoutMode, Is.EqualTo(Dock.Model.Core.DocumentLayoutMode.Mdi));
+            var floating = reopened.Layout.Windows!.Single();
+            var floated = floating.Layout!.VisibleDockables!.SelectMany(Flatten).OfType<SourceDocument>().Single();
+            Assert.That(floated.Id, Does.StartWith("disassembly-"));
+            Assert.That(floated.Text, Does.Contain("mov"), reopened.Activity);
+            reopened.CloseAllDocumentsCommand.Execute(null);
+            Assert.That(reopened.OpenDocuments.Where(document => document.CanClose), Is.Empty);
+            await reopened.OpenRecentCommand.ExecuteAsync(reopened.RecentInputs[0]);
+            Assert.That(reopened.SelectedSession?.InputPath, Is.EqualTo(raw), reopened.Status);
+            Assert.That(reopened.SelectedSession?.Programs.Single().Architecture, Is.EqualTo("x86-protected-32"));
+        }
+        finally { restoredWindow.Close(); }
+
+        static IEnumerable<Dock.Model.Core.IDockable> Flatten(Dock.Model.Core.IDockable dockable) =>
+            new[] { dockable }.Concat(dockable is Dock.Model.Core.IDock dock ? (dock.VisibleDockables ?? []).SelectMany(Flatten) : []);
+    }
+
+    private sealed class ScriptedDialogs : IWorkspaceDialogs
+    {
+        public Queue<string?> Files { get; } = new();
+        public Queue<string?> Prompts { get; } = new();
+        public ConfirmResult Confirm { get; set; } = ConfirmResult.No;
+        public Func<ProgramProperties, ProgramPropertiesEdit?> Properties { get; set; } = _ => null;
+        public Func<RegisterValues, IReadOnlyList<RegisterValue>?> Registers { get; set; } = _ => null;
+        public (string, string, string?)? Assembler { get; set; }
+        public HostInfo? About { get; private set; }
+        public Func<ProcedureUser, Func<string, Task<SignatureCheck>>, Task<ProcedureEdit?>> Procedure { get; set; } =
+            (_, _) => Task.FromResult<ProcedureEdit?>(null);
+        public Func<IReadOnlyList<(string Value, string Title)>, string?> Choose { get; set; } = _ => null;
+        public bool? Flag { get; set; }
+        public string? Clipboard { get; private set; }
+        public Task<ProcedureEdit?> EditProcedureAsync(ProcedureUser procedure, Func<string, Task<SignatureCheck>> checkSignature) =>
+            Procedure(procedure, checkSignature);
+        public Task<string?> ChooseAsync(string title, string label, IReadOnlyList<(string Value, string Title)> items, string? selected) =>
+            Task.FromResult(Choose(items));
+        public Task<bool?> AskFlagAsync(string title, string label, bool value) => Task.FromResult(Flag);
+        public Task SetClipboardTextAsync(string text)
+        {
+            Clipboard = text;
+            return Task.CompletedTask;
+        }
+        public Task<string?> ChooseOpenFileAsync(string title) => Task.FromResult(Files.Dequeue());
+        public Task<string?> ChooseSaveFileAsync(string title, string extension, string suggestedName) => Task.FromResult(Files.Dequeue());
+        public Task<string?> PromptAsync(string title, string label, string initial) => Task.FromResult(Prompts.Dequeue());
+        public Task<ConfirmResult> ConfirmAsync(string title, string message) => Task.FromResult(Confirm);
+        public Task<ProgramPropertiesEdit?> EditProgramPropertiesAsync(ProgramProperties properties, bool editable) =>
+            Task.FromResult(Properties(properties));
+        public Task<IReadOnlyList<RegisterValue>?> EditRegisterValuesAsync(string procedure, RegisterValues values) =>
+            Task.FromResult(Registers(values));
+        public Task<(string Path, string Architecture, string? LoadAddress)?> ChooseAssemblerFileAsync(AssemblerCatalog catalog) =>
+            Task.FromResult(Assembler);
+        public Task ShowAboutAsync(HostInfo host)
+        {
+            About = host;
+            return Task.CompletedTask;
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task ProjectBrowserProvidesFormsNodesCommandsAndProjectLifecycle()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        var dialogs = new ScriptedDialogs();
+        var projectPath = Path.Combine(directory, $"browser-{Guid.NewGuid():N}.dcproject");
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            chooseProjectPath: () => Task.FromResult<string?>(projectPath), dialogs: dialogs);
+        var window = new MainWindow { DataContext = model };
+        window.Show();
+        try
+        {
+            await model.ConnectAsync();
+            await model.OpenCommand.ExecuteAsync(null);
+            Assert.That(model.WindowTitle, Is.EqualTo("main.exe - Reko Decompiler"));
+            dialogs.Properties = properties => new(properties.Platform, "Segment", ["shingle"], false, null);
+            var programNode = model.ProjectNodes.Single(node => node.SessionId == model.SelectedSession!.Id).Children.Single(node => node.Kind == "Program");
+            model.SelectedProjectNode = programNode;
+            await model.EditProgramPropertiesCommand.ExecuteAsync(null);
+            Assert.That((await client.GetProgramPropertiesAsync(new(model.SelectedSession!.Id, model.SelectedProgram!.Id))).Heuristics,
+                Is.EqualTo(new[] { "shingle" }), model.Status);
+            await model.DecompileCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSession!.AnalysisStage, Is.EqualTo(AnalysisStage.Completed), model.Status);
+            programNode = model.ProjectNodes.Single(node => node.SessionId == model.SelectedSession.Id).Children.Single(node => node.Kind == "Program");
+            Assert.That(programNode.Children.Select(node => node.Kind),
+                Is.SupersetOf(new[] { "Architecture", "Platform", "Segments", "Resources", "Imports", "CallGraph", "Outputs" }));
+            var text = programNode.Children.Single(node => node.Kind == "Segments").Children.Single(node => node.Title.StartsWith(".text", StringComparison.Ordinal));
+            text.IsExpanded = true;
+            for (var i = 0; i < 200 && !text.Children.Any(node => node.Kind == "Procedure"); ++i) await Task.Delay(25);
+            var procedureNode = text.Children.First(node => node.Kind == "Procedure");
+            model.SelectedProjectNode = procedureNode;
+            Assert.That(model.SelectedProcedure, Is.EqualTo(procedureNode.Item));
+            await model.OpenProjectNodeCommand.ExecuteAsync(null);
+            var procedure = (ProcedureInfo) procedureNode.Item!;
+            Assert.That(model.OpenDocuments.Any(document => document.Id == procedure.Id.ToString()), Is.True, model.Status);
+            await model.ShowCallHierarchyCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedCallGraphNode?.ProcedureId, Is.EqualTo(procedure.Id), model.Status);
+            dialogs.Prompts.Enqueue("browser_renamed");
+            await model.RenameDialogCommand.ExecuteAsync(null);
+            Assert.That((await client.GetProceduresAsync(model.SelectedSession!.Id)).Items.Single(item => item.Id == procedure.Id).Name,
+                Is.EqualTo("browser_renamed"), model.Status);
+            dialogs.Registers = _ => [new("ecx", "10")];
+            model.SelectedProcedure = (await client.GetProceduresAsync(model.SelectedSession.Id)).Items.Single(item => item.Id == procedure.Id);
+            await model.RegisterValuesCommand.ExecuteAsync(null);
+            Assert.That((await client.GetRegisterValuesAsync(new(model.SelectedSession!.Id, procedure.Id))).Values.Single().Value, Is.EqualTo("10"), model.Status);
+            var import = (await client.GetImportsAsync(new(model.SelectedSession.Id, model.SelectedProgram!.Id))).Items[0];
+            model.Address = import.Address;
+            await model.FindReferencesCommand.ExecuteAsync(null);
+            Assert.That(model.SearchHits, Is.Not.Empty, model.Status);
+            await model.AboutCommand.ExecuteAsync(null);
+            Assert.That(dialogs.About?.EngineVersion, Is.Not.Null.And.Not.Empty);
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            model.ArrangeDocumentsCommand.Execute("TileVertical");
+            var documents = (Dock.Model.Controls.IDocumentDock) model.OpenDocuments.First(document => document.Id == procedure.Id.ToString()).Owner!;
+            Assert.That(documents.LayoutMode, Is.EqualTo(Dock.Model.Core.DocumentLayoutMode.Mdi));
+            Assert.That(model.OpenDocuments.Where(document => document.Owner == documents).Select(document => document.MdiBounds.Width).Distinct().Count(),
+                Is.GreaterThanOrEqualTo(1));
+            model.ArrangeDocumentsCommand.Execute("Tabbed");
+            Assert.That(documents.LayoutMode, Is.EqualTo(Dock.Model.Core.DocumentLayoutMode.Tabbed));
+            await model.SaveProjectCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSession!.ProjectPath, Is.EqualTo(projectPath), model.Status);
+            Assert.That(model.WindowTitle, Does.StartWith(Path.GetFileName(projectPath)));
+            Assert.That(File.ReadAllText(projectPath), Does.Contain("browser_renamed"));
+            var id = model.SelectedSession.Id;
+            dialogs.Confirm = ConfirmResult.Cancel;
+            await model.CloseProjectCommand.ExecuteAsync(null);
+            Assert.That(model.Sessions.Any(session => session.Id == id), Is.True);
+            dialogs.Confirm = ConfirmResult.No;
+            await model.CloseProjectCommand.ExecuteAsync(null);
+            Assert.That(model.Sessions.Any(session => session.Id == id), Is.False, model.Status);
+            Assert.That(model.OpenDocuments.Any(document => document.SessionId == id), Is.False);
+            Assert.That((await client.ListSessionsAsync()).Any(session => session.Id == id), Is.False);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ScriptDocumentsAreEditedThroughTheHost()
+    {
+        var dialogs = new ScriptedDialogs();
+        var script = Path.Combine(directory, $"gui-{Guid.NewGuid():N}.py");
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(binary), dialogs: dialogs);
+        await model.ConnectAsync();
+        await model.OpenCommand.ExecuteAsync(null);
+        dialogs.Files.Enqueue(script);
+        await model.NewScriptCommand.ExecuteAsync(null);
+        var document = model.OpenDocuments.OfType<TextFileDocument>().Single(item => item.Path == script);
+        Assert.That(document.IsEditable, Is.True, model.Status);
+        Assert.That(document.SaveCommand!.CanExecute(null), Is.False);
+        document.Text = "# edited in the modern workspace\n";
+        Assert.That(document.IsDirty, Is.True);
+        await document.SaveCommand.ExecuteAsync(null);
+        Assert.That(File.ReadAllText(script), Is.EqualTo("# edited in the modern workspace\n"), model.Status);
+        Assert.That(document.IsDirty, Is.False);
+        var scripts = model.ProjectNodes.Single(node => node.SessionId == model.SelectedSession!.Id).Children.Single(node => node.Kind == "ScriptFiles");
+        Assert.That(scripts.Children.Select(node => node.Item), Does.Contain(script));
+    }
+
+    [AvaloniaTest]
+    public async Task LargeRawImageUsesBoundedMemoryPagesAndHostRowAddresses()
+    {
+        var path = Path.Combine(directory, "large.raw");
+        var bytes = new byte[4 * 1024 * 1024];
+        Array.Fill(bytes, (byte)0x90);
+        File.WriteAllBytes(path, bytes);
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            _ => Task.FromResult<RawImageOptions?>(new("x86-protected-32", "elf-neutral", "00400000", "00400000")));
+        await model.ConnectAsync();
+        await model.OpenRawCommand.ExecuteAsync(null);
+        await model.MemoryCommand.ExecuteAsync(null);
+        var document = model.OpenDocuments.OfType<MemoryDocument>().Single();
+        Assert.That(document.Bytes, Has.Length.EqualTo(1024), "The UI must not fetch the whole multi-megabyte image.");
+        Assert.That(document.Text.Split(Environment.NewLine), Has.Length.EqualTo(64));
+        var start = document.Address;
+        await document.NextPageCommand!.ExecuteAsync(null);
+        Assert.That(document.Address, Is.EqualTo("00400400"));
+        Assert.That(document.Bytes, Has.Length.EqualTo(1024));
+        Assert.That(document.Text, Does.StartWith("00400400").And.Contain("004007F0"));
+        await document.BackCommand!.ExecuteAsync(null);
+        Assert.That(document.Address, Is.EqualTo(start));
+        Assert.That(model.OpenDocuments.OfType<MemoryDocument>().Count(), Is.EqualTo(1),
+            "Paging must reuse the workspace rather than allocate a new document per address.");
+    }
+
+    [AvaloniaTest]
+    public async Task ProcedureFilterSearchesAllPagesAndRejectsStaleRequests()
+    {
+        const int calleeCount = 210;
+        var path = Path.Combine(directory, "many-procedures.raw");
+        var callsLength = calleeCount * 5 + 1;
+        var bytes = new byte[callsLength + calleeCount * 6];
+        for (var index = 0; index < calleeCount; ++index)
+        {
+            var call = index * 5;
+            var targetOffset = callsLength + index * 6;
+            bytes[call] = 0xE8;
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(call + 1), targetOffset - call - 5);
+            bytes[targetOffset] = 0xB8;
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(targetOffset + 1), index);
+            bytes[targetOffset + 5] = 0xC3;
+        }
+        bytes[callsLength - 1] = 0xC3;
+        File.WriteAllBytes(path, bytes);
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            _ => Task.FromResult<RawImageOptions?>(new("x86-protected-32", "elf-neutral", "00400000", "00400000")));
+        await model.ConnectAsync();
+        await model.OpenRawCommand.ExecuteAsync(null);
+        await model.DecompileCommand.ExecuteAsync(null);
+        var session = model.SelectedSession!;
+        var first = await client.CallAsync<ProcedurePage>("procedures.list", new ProcedureRequest(session.Id));
+        Assert.That(first.Total, Is.GreaterThan(200), model.Status);
+        Assert.That(first.Items, Has.Count.EqualTo(200));
+        var tail = await client.CallAsync<ProcedurePage>("procedures.list",
+            new ProcedureRequest(session.Id, first.NextOffset!.Value));
+        var target = tail.Items.Last();
+        var filter = target.Name.ToUpperInvariant();
+        var matched = await client.CallAsync<ProcedurePage>("procedures.list",
+            new ProcedureRequest(session.Id, Filter: filter));
+        Assert.That(matched.Items.Select(item => item.Id), Does.Contain(target.Id));
+        var byAddress = await client.CallAsync<ProcedurePage>("procedures.list",
+            new ProcedureRequest(session.Id, Filter: target.Address.ToLowerInvariant()));
+        Assert.That(byAddress.Items.Select(item => item.Id), Does.Contain(target.Id));
+        var invalid = Assert.ThrowsAsync<HostException>(() => client.CallAsync<ProcedurePage>(
+            "procedures.list", new ProcedureRequest(session.Id, Filter: new string('a', 257))));
+        Assert.That(invalid!.Code, Is.EqualTo("InvalidQuery"));
+        var stale = Assert.ThrowsAsync<HostException>(() => client.GetProceduresAsync(
+            new ProcedureRequest(session.Id, ExpectedRevision: session.Revision - 1, Filter: filter)));
+        Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+
+        model.ProcedureFilter = "no-such-procedure";
+        model.ProcedureFilter = filter;
+        await WaitUntilAsync(() => model.FilteredProcedures.Any(item => item.Id == target.Id));
+        Assert.That(model.FilteredProcedures.All(item => item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || item.Address.Contains(filter, StringComparison.OrdinalIgnoreCase)), Is.True);
+        model.ProcedureFilter = "0040";
+        await WaitUntilAsync(() => model.FilteredProcedures.Count == 200);
+        Assert.That(model.MoreProceduresCommand.CanExecute(null), Is.True);
+        await model.MoreProceduresCommand.ExecuteAsync(null);
+        Assert.That(model.FilteredProcedures.Select(item => item.Id), Does.Contain(target.Id));
+        model.ProcedureFilter = "not-a-match";
+        await WaitUntilAsync(() => model.ProcedureSummary == "0 / 0 procedures");
+        Assert.That(model.FilteredProcedures, Is.Empty);
+        Assert.That(model.MoreProceduresCommand.CanExecute(null), Is.False);
+        Assert.That((await client.GetSessionAsync(session.Id)).Revision, Is.EqualTo(session.Revision));
+        model.ProcedureFilter = filter;
+        var other = await client.OpenBinaryAsync(binary);
+        await model.RefreshCommand.ExecuteAsync(null);
+        model.SelectedSession = model.Sessions.Single(item => item.Id == other.Id);
+        await Task.Delay(500);
+        Assert.That(model.FilteredProcedures, Is.Empty, "A pending query must not leak into another session.");
+    }
+
+    [AvaloniaTest]
+    public async Task SearchNavigationMovesAcrossPagesWithoutMixingQueries()
+    {
+        var path = Path.Combine(directory, "search-navigation.raw");
+        var bytes = Enumerable.Repeat((byte)0x90, 150).Append((byte)0xC3).ToArray();
+        File.WriteAllBytes(path, bytes);
+        var window = new MainWindow();
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            _ => Task.FromResult<RawImageOptions?>(new("x86-protected-32", "elf-neutral", "00400000", "00400000")));
+        window.DataContext = model;
+        window.Show();
+        try
+        {
+            Assert.That(window.KeyBindings.Select(binding => binding.Gesture.ToString()), Does.Contain("F8").And.Contain("Shift+F8"));
+            await model.ConnectAsync();
+            await model.OpenRawCommand.ExecuteAsync(null);
+            model.SearchQuery = "hex:90";
+            await model.SearchMemoryCommand.ExecuteAsync(null);
+            Assert.That(model.SearchHits, Has.Count.EqualTo(100));
+            await model.NextSearchResultCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSearchHit, Is.EqualTo(model.SearchHits[0]));
+            model.SelectedSearchHit = model.SearchHits[99];
+            await model.NextSearchResultCommand.ExecuteAsync(null);
+            Assert.That(model.SearchHits, Has.Count.EqualTo(150));
+            Assert.That(model.SelectedSearchHit, Is.EqualTo(model.SearchHits[100]));
+            await model.PreviousSearchResultCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSearchHit, Is.EqualTo(model.SearchHits[99]));
+            model.SearchQuery = "hex:C3";
+            Assert.That(model.SearchHits, Is.Empty);
+            Assert.That(model.NextSearchResultCommand.CanExecute(null), Is.False);
+            await model.SearchMemoryCommand.ExecuteAsync(null);
+            Assert.That(model.SearchHits, Has.Count.EqualTo(1));
+            await model.NextSearchResultCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSearchHit!.Address, Is.EqualTo("00400096"));
+            await model.NextSearchResultCommand.ExecuteAsync(null);
+            Assert.That(model.Status, Is.EqualTo("No more search results."));
+        }
+        finally { window.Close(); }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!condition() && clock.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(25);
+        Assert.That(condition(), Is.True, "Timed out waiting for the procedure list.");
+    }
+
+    private static async Task<JobInfo> WaitAsync(SessionManager manager, JobInfo job)
+    {
+        while (manager.GetJob(job.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+        return manager.GetJob(job.Id);
+    }
+
+    [Test]
+    public async Task ClosingSessionRemovesItForAllClientsAndAfterRestart()
+    {
+        var store = Path.Combine(directory, $"close-{Guid.NewGuid():N}");
+        SessionInfo session;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            var before = first.GetState();
+            var stale = Assert.ThrowsAsync<RequestException>(() => first.CloseSessionAsync(new(session.Id, session.Revision + 1)));
+            Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+            var job = first.Start(session.Id);
+            Assert.That((await WaitAsync(first, job)).State, Is.EqualTo(JobState.Completed));
+            session = first.GetSession(session.Id);
+            await first.CloseSessionAsync(new(session.Id, session.Revision));
+            Assert.That(first.ListSessions().Select(item => item.Id), Does.Not.Contain(session.Id));
+            Assert.That(Directory.Exists(Path.Combine(store, session.Id.ToString("N"))), Is.False);
+            Assert.Throws<RequestException>(() => first.GetJob(job.Id));
+            var changes = await first.GetChangesAsync(new(before.InstanceId, before.Sequence, WaitMilliseconds: 0), CancellationToken.None);
+            Assert.That(changes.Changes.Any(change => change.SessionId == session.Id && change.Kind == "SessionClosed"), Is.True);
+        }
+        Assert.That(File.Exists(binary), Is.True, "Closing must never delete inputs.");
+        await using var restored = new SessionManager(runtime!, store);
+        Assert.That(restored.ListSessions(), Is.Empty);
+    }
+
+    [Test]
+    public async Task SaveInPlaceRebasesProjectEditsAndSurvivesRestart()
+    {
+        var store = Path.Combine(directory, $"in-place-{Guid.NewGuid():N}");
+        var projectPath = Path.Combine(directory, $"in-place-{Guid.NewGuid():N}.dcproject");
+        var metadata = Path.Combine(directory, $"in-place-{Guid.NewGuid():N}.xml");
+        File.WriteAllText(metadata, "<?xml version=\"1.0\"?><library xmlns=\"http://schemata.jklnet.org/Decompiler\" />");
+        Guid projectId;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            var session = await first.OpenAsync(binary);
+            Assert.That(session.ProjectPath, Is.Null);
+            var unnamed = Assert.ThrowsAsync<RequestException>(() => first.SaveProjectAsync(new(session.Id, null, session.Revision)));
+            Assert.That(unnamed!.Code, Is.EqualTo("NoProjectPath"));
+            await first.SaveProjectAsync(new(session.Id, projectPath, session.Revision));
+            Assert.That(first.GetSession(session.Id).ProjectPath, Is.EqualTo(projectPath));
+            var project = await first.OpenAsync(projectPath);
+            Assert.That(project.ProjectPath, Is.EqualTo(projectPath));
+            project = await first.EditProjectInputAsync(new(project.Id, ProjectInputKind.Metadata, metadata, true, project.Revision));
+            var shared = Assert.ThrowsAsync<RequestException>(() =>
+                first.SaveProjectAsync(new(session.Id, null, first.GetSession(session.Id).Revision)));
+            Assert.That(shared!.Code, Is.EqualTo("InputInUse"), "Another session's input must not be overwritten.");
+            var saved = await first.SaveProjectAsync(new(project.Id, null, project.Revision));
+            Assert.That(saved.Path, Is.EqualTo(projectPath));
+            Assert.That(File.ReadAllText(projectPath), Does.Contain(Path.GetFileName(metadata)));
+            projectId = project.Id;
+        }
+        await using var restored = new SessionManager(runtime!, store);
+        var details = await restored.GetProjectDetailsAsync(new(projectId));
+        Assert.That(details.MetadataFiles, Is.EqualTo(new[] { metadata }), "Saved edits must not be replayed a second time.");
+    }
+
+    [Test]
+    public async Task ScriptsAreCreatedEditedAndRemovedWithoutReevaluation()
+    {
+        var store = Path.Combine(directory, $"scripts-{Guid.NewGuid():N}");
+        var script = Path.Combine(directory, $"new-{Guid.NewGuid():N}.py");
+        var marker = Path.Combine(directory, $"marker-{Guid.NewGuid():N}.txt");
+        await using var manager = new SessionManager(runtime!, store);
+        var session = await manager.OpenAsync(binary);
+        var invalid = Assert.ThrowsAsync<RequestException>(() =>
+            manager.CreateScriptAsync(new(session.Id, Path.ChangeExtension(script, ".txt"), session.Revision)));
+        Assert.That(invalid!.Code, Is.EqualTo("InvalidPath"));
+        session = await manager.CreateScriptAsync(new(session.Id, script, session.Revision));
+        Assert.That(File.Exists(script), Is.True);
+        Assert.That((await manager.GetProjectDetailsAsync(new(session.Id))).ScriptFiles, Is.EqualTo(new[] { script }));
+        var template = await manager.ReadProjectFileAsync(new(session.Id, script));
+        Assert.That(template.Text, Is.EqualTo(File.ReadAllText(script)));
+        var outside = Assert.ThrowsAsync<RequestException>(() => manager.ReadProjectFileAsync(new(session.Id, binary)));
+        Assert.That(outside!.Code, Is.EqualTo("UnknownProjectInput"));
+        session = await manager.WriteScriptAsync(new(session.Id, script,
+            $"open(r'{marker}', 'a').write('x')\n", session.Revision));
+        Assert.That(File.ReadAllText(script), Does.Contain(marker));
+        Assert.That(File.Exists(marker), Is.True, "The edited script must be evaluated by the rebuilt project.");
+        File.Delete(marker);
+        session = await manager.EditProjectInputAsync(new(session.Id, ProjectInputKind.Script, script, false, session.Revision));
+        Assert.That(File.Exists(marker), Is.False, "A removed script must not be evaluated again.");
+        Assert.That(File.Exists(script), Is.True, "Removing a script must not delete it.");
+        session = await manager.EditProjectInputAsync(new(session.Id, ProjectInputKind.Script, script, true, session.Revision));
+        File.Delete(marker);
+        Assert.That((await WaitAsync(manager, manager.Start(session.Id))).State, Is.EqualTo(JobState.Completed));
+        session = manager.GetSession(session.Id);
+        var locked = Assert.ThrowsAsync<RequestException>(() => manager.WriteScriptAsync(new(session.Id, script, "pass\n", session.Revision)));
+        Assert.That(locked!.Code, Is.EqualTo("AnalysisStarted"));
+    }
+
+    [Test]
+    public async Task ProgramPropertiesArePersistedSavedAndLockedAfterAnalysis()
+    {
+        var store = Path.Combine(directory, $"properties-{Guid.NewGuid():N}");
+        var projectPath = Path.Combine(directory, $"properties-{Guid.NewGuid():N}.dcproject");
+        SessionInfo session;
+        Guid programId;
+        string platform;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            programId = session.Programs.Single().Id;
+            var properties = await first.GetProgramPropertiesAsync(new(session.Id, programId));
+            Assert.That(properties.AvailableHeuristics.Select(item => item.Id), Does.Contain("shingle").And.Contain("calls-respect-abi"));
+            Assert.That(properties.AvailablePlatforms, Does.Contain(properties.Platform));
+            var invalid = Assert.ThrowsAsync<RequestException>(() => first.SetProgramPropertiesAsync(new(session.Id, programId,
+                properties.Platform, null, ["not-a-heuristic"], false, null, session.Revision)));
+            Assert.That(invalid!.Code, Is.EqualTo("InvalidProgramProperties"));
+            var unknown = Assert.ThrowsAsync<RequestException>(() => first.SetProgramPropertiesAsync(new(session.Id, programId,
+                "not-a-platform", null, [], false, null, session.Revision)));
+            Assert.That(unknown!.Code, Is.EqualTo("UnknownPlatform"));
+            platform = properties.Platform == "win64" ? "elf-neutral" : "win64";
+            session = await first.SetProgramPropertiesAsync(new(session.Id, programId, platform, "Segment",
+                ["shingle", "calls-respect-abi"], true, "msg \"loaded\"", session.Revision));
+            Assert.That(session.Programs.Single().Id, Is.EqualTo(programId));
+        }
+        await using var restored = new SessionManager(runtime!, store);
+        var reloaded = await restored.GetProgramPropertiesAsync(new(session.Id, programId));
+        Assert.That(reloaded.Platform, Is.EqualTo(platform));
+        Assert.That(reloaded.OutputFilePolicy, Is.EqualTo("Segment"));
+        Assert.That(reloaded.Heuristics, Is.EqualTo(new[] { "calls-respect-abi", "shingle" }));
+        Assert.That(reloaded.OnLoadScriptEnabled, Is.True);
+        Assert.That(reloaded.OnLoadScript, Is.EqualTo("msg \"loaded\""));
+        Assert.That((await WaitAsync(restored, restored.Start(session.Id))).State, Is.EqualTo(JobState.Completed),
+            restored.GetJob(restored.GetSession(session.Id).JobId!.Value).Error);
+        session = restored.GetSession(session.Id);
+        var locked = Assert.ThrowsAsync<RequestException>(() => restored.SetProgramPropertiesAsync(new(session.Id, programId,
+            platform, null, [], false, null, session.Revision)));
+        Assert.That(locked!.Code, Is.EqualTo("AnalysisStarted"));
+        await restored.SaveProjectAsync(new(session.Id, projectPath, session.Revision));
+        Assert.That(File.ReadAllText(projectPath), Does.Contain("shingle").And.Contain(platform));
+    }
+
+    [Test]
+    public async Task BrowserQueriesSegmentsGlobalsReferencesRegisterValuesAndSymbols()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var session = await client.OpenBinaryAsync(Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe"));
+        var program = session.Programs.Single();
+        var completed = await client.WaitForJobAsync((await client.DecompileAsync(session.Id)).Id);
+        Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
+        session = await client.GetSessionAsync(session.Id);
+        var segments = await client.GetSegmentsAsync(new(session.Id, program.Id));
+        var text = segments.Single(segment => segment.Region.Name == ".text");
+        Assert.That(text.ProcedureCount, Is.GreaterThan(0));
+        var procedures = await client.GetSegmentProceduresAsync(new(session.Id, program.Id, text.Region.Address, Count: 1,
+            ExpectedRevision: session.Revision));
+        Assert.That(procedures.Total, Is.EqualTo(text.ProcedureCount));
+        Assert.That(procedures.Items, Has.Count.EqualTo(1));
+        var all = await client.GetProceduresAsync(session.Id);
+        Assert.That(all.Items.Select(item => item.Id), Does.Contain(procedures.Items[0].Id));
+        foreach (var segment in segments.Where(segment => segment.GlobalCount > 0))
+        {
+            var globals = await client.GetGlobalsAsync(new(session.Id, program.Id, segment.Region.Address));
+            Assert.That(globals.Total, Is.EqualTo(segment.GlobalCount));
+            Assert.That(globals.Items.All(item => item.Type.Length > 0), Is.True);
+        }
+        var import = (await client.GetImportsAsync(new(session.Id, program.Id))).Items[0];
+        var references = await client.FindReferencesAsync(new(session.Id, program.Id, import.Address));
+        Assert.That(references.Total, Is.GreaterThan(0), "Code calling through the import slot must be found.");
+        Assert.That(references.Items[0].Preview, Is.Not.Empty);
+
+        var procedure = procedures.Items[0];
+        var values = await client.GetRegisterValuesAsync(new(session.Id, procedure.Id));
+        Assert.That(values.Registers, Does.Contain("ecx"));
+        var unknown = Assert.ThrowsAsync<HostException>(() => client.SetRegisterValuesAsync(
+            new(session.Id, procedure.Id, [new("not_a_register", "1")], values.Revision)));
+        Assert.That(unknown!.Code, Is.EqualTo("InvalidRegisterValues"));
+        var badValue = Assert.ThrowsAsync<HostException>(() => client.SetRegisterValuesAsync(
+            new(session.Id, procedure.Id, [new("ecx", "zz")], values.Revision)));
+        Assert.That(badValue!.Code, Is.EqualTo("InvalidRegisterValues"));
+        session = await client.SetRegisterValuesAsync(new(session.Id, procedure.Id, [new("ecx", "2A"), new("edx", "*")], values.Revision));
+        var updated = await client.GetRegisterValuesAsync(new(session.Id, procedure.Id));
+        Assert.That(updated.Values, Is.EqualTo(new RegisterValue[] { new("ecx", "2A"), new("edx", "*") }));
+        var projectPath = Path.Combine(directory, $"assume-{Guid.NewGuid():N}.dcproject");
+        await client.SaveProjectAsync(new(session.Id, projectPath, session.Revision));
+        Assert.That(File.ReadAllText(projectPath), Does.Contain("ecx").And.Contain("2A"));
+
+        var symbols = Assert.ThrowsAsync<HostException>(() => client.LoadSymbolsAsync(new(session.Id, program.Id, binary)));
+        Assert.That(symbols!.Code, Is.EqualTo("NoSymbolSource"));
+    }
+
+    [Test]
+    public async Task AssemblerSourcesOpenAsSessionsButCannotBeSavedAsProjects()
+    {
+        var catalog = await client.GetAssemblersAsync();
+        Assert.That(catalog.Architectures, Does.Contain("x86-real-16"));
+        var source = Path.Combine(directory, $"factorial-{Guid.NewGuid():N}.asm");
+        File.WriteAllText(source, "\t.i86\n\tmov cx,5\n\tcall factorial\n\tmov [0100],ax\n\tret\n\nfactorial proc\n\tcmp cx,1\n\tjle basis\n\tdec cx\n\tcall factorial\n\tjmp done\nbasis:\n\tmov ax,1\ndone:\n\tret\nfactorial endp\n");
+        var session = await client.OpenAssemblerAsync(source, "x86-real-16");
+        Assert.That(session.IsAssembled, Is.True);
+        Assert.That(session.Programs.Single().Architecture, Is.EqualTo("x86-real-16"));
+        var completed = await client.WaitForJobAsync((await client.DecompileAsync(session.Id)).Id);
+        Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
+        session = await client.GetSessionAsync(session.Id);
+        var unsupported = Assert.ThrowsAsync<HostException>(() => client.SaveProjectAsync(
+            new(session.Id, Path.Combine(directory, "assembled.dcproject"), session.Revision)));
+        Assert.That(unsupported!.Code, Is.EqualTo("UnsupportedProject"));
+        var bad = Assert.ThrowsAsync<HostException>(() => client.OpenAssemblerAsync(source, "x86-protected-64-nonexistent"));
+        Assert.That(bad!.Code, Is.EqualTo("UnknownArchitecture"));
+        var address = Assert.ThrowsAsync<HostException>(() => client.OpenAssemblerAsync(source, "x86-real-16", "not-an-address"));
+        Assert.That(address!.Code, Is.EqualTo("InvalidAddress"));
+        var based = await client.OpenAssemblerAsync(source, "x86-real-16", "0800:0100");
+        Assert.That((await client.GetMemoryMapAsync(based.Id, based.Programs.Single().Id))[0].Address, Is.EqualTo("0800:0100"));
+    }
+
+    [Test]
+    public async Task ProceduresAreFilteredSortedEditedAndTracedAcrossRestart()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        var store = Path.Combine(directory, $"procedures-{Guid.NewGuid():N}");
+        SessionInfo session;
+        ProcedureInfo target;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(path);
+            Assert.That((await WaitAsync(first, first.StartScan(session.Id))).State, Is.EqualTo(JobState.Completed));
+            session = first.GetSession(session.Id);
+            var all = first.GetProcedures(new(session.Id));
+            Assert.That(all.Items.All(item => item.Segment == ".text"), Is.True);
+            var roots = first.GetProcedures(new(session.Id, BaseFilter: ProcedureFilter.Roots));
+            var leaves = first.GetProcedures(new(session.Id, BaseFilter: ProcedureFilter.Leaves));
+            Assert.That(roots.Total, Is.GreaterThan(0).And.LessThan(all.Total));
+            Assert.That(leaves.Total, Is.GreaterThan(0).And.LessThan(all.Total));
+            Assert.That(roots.Items.All(item => item.IsRoot) && leaves.Items.All(item => item.IsLeaf), Is.True);
+            var byName = first.GetProcedures(new(session.Id, SortBy: ProcedureSort.Name)).Items.Select(item => item.Name).ToArray();
+            Assert.That(byName, Is.EqualTo(byName.Order(StringComparer.OrdinalIgnoreCase).ToArray()));
+            var descending = first.GetProcedures(new(session.Id, SortBy: ProcedureSort.Name, Descending: true)).Items.Select(item => item.Name);
+            Assert.That(descending, Is.EqualTo(byName.Reverse()));
+
+            target = leaves.Items[0];
+            var invalid = await first.CheckSignatureAsync(new(session.Id, target.ProgramId, "this is not C"));
+            Assert.That(invalid.Valid, Is.False);
+            var valid = await first.CheckSignatureAsync(new(session.Id, target.ProgramId, "int edited_leaf(int a)"));
+            Assert.That(valid, Is.EqualTo(new SignatureCheck(true, "edited_leaf", null)));
+            session = await first.EditProcedureAsync(new(session.Id, target.Id, "ignored_name", "int edited_leaf(int a)",
+                true, false, true, false, null, session.Revision));
+            session = await first.SetDebugTraceAsync(new(session.Id, target.Id, true, session.Revision));
+            var edited = first.GetProcedures(new(session.Id, Filter: "edited_leaf")).Items.Single();
+            Assert.That(edited.Id, Is.EqualTo(target.Id));
+            Assert.That(edited.DecoratedName, Is.EqualTo("edited_leaf (D)"));
+            var user = await first.GetProcedureUserAsync(new(session.Id, target.Id));
+            Assert.That(user.Terminates && user.DebugTrace && user.Signature == "int edited_leaf(int a)", Is.True);
+            Assert.That((await WaitAsync(first, first.Start(session.Id))).State, Is.EqualTo(JobState.Completed));
+            session = first.GetSession(session.Id);
+            Assert.That(first.ListOutputs(session.Id).Any(output => first.GetOutput(new(session.Id, output.Id)).Text.Contains("edited_leaf")), Is.True);
+            var completed = Assert.ThrowsAsync<RequestException>(() => first.MarkProcedureAsync(
+                new(session.Id, target.ProgramId, target.Address, null, session.Revision)));
+            Assert.That(completed!.Code, Is.EqualTo("AnalysisCompleted"));
+        }
+        await using var restored = new SessionManager(runtime!, store);
+        var reloaded = await restored.GetProcedureUserAsync(new(session.Id, target.Id));
+        Assert.That(reloaded.Name, Is.EqualTo("edited_leaf"));
+        Assert.That(reloaded.Terminates && reloaded.DebugTrace, Is.True, "Procedure edits must be replayed after restart.");
+        Assert.That((await restored.GetProcedureAsync(new(session.Id, target.Id))).Source.Text, Does.Contain("edited_leaf"));
+    }
+
+    [Test]
+    public async Task MemoryViewCommandsRunInTheHostAndReplayAfterRestart()
+    {
+        var store = Path.Combine(directory, $"memory-{Guid.NewGuid():N}");
+        SessionInfo session;
+        Guid programId;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            programId = session.Programs.Single().Id;
+            session = await first.SetInstructionRegisterValuesAsync(new(session.Id, programId, "0000000000400078",
+                [new("rcx", "10")], session.Revision));
+            session = await first.SetTextEncodingAsync(new(session.Id, programId, "iso-8859-1", session.Revision));
+            var unknown = Assert.ThrowsAsync<RequestException>(() =>
+                first.MarkTypeAsync(new(session.Id, programId, "0000000000400010", null, "a4u16", session.Revision)));
+            Assert.That(unknown!.Code, Is.EqualTo("InvalidType"));
+            var marked = await first.MarkTypeAsync(new(session.Id, programId, "0000000000400010", "0000000000400017", "au16", session.Revision));
+            Assert.That(marked.Size, Is.EqualTo(8));
+            session = first.GetSession(session.Id);
+            Assert.That((await WaitAsync(first, first.StartScan(session.Id))).State, Is.EqualTo(JobState.Completed));
+            session = first.GetSession(session.Id);
+            session = await first.MarkProcedureAsync(new(session.Id, programId, "000000000040007D", null, session.Revision));
+            Assert.That(first.GetProcedures(new(session.Id)).Items.Select(item => item.Address), Does.Contain("000000000040007D"));
+            var memory = await first.ReadMemoryAsync(new(session.Id, programId, "0000000000400000", 128));
+            var row = memory.Rows![1];
+            Assert.That(row.Kinds![0], Is.EqualTo('d'), "Marked types must be classified as data.");
+            Assert.That(memory.Rows![7].Kinds![8], Is.EqualTo('c'), "Scanned code must be classified as code.");
+            Assert.That(row.Addresses![3], Is.EqualTo("0000000000400013"));
+            Assert.That(memory.Labels!.Select(label => label.Address), Does.Contain("0000000000400078"));
+            Assert.That(memory.PreviousAddress, Is.Null);
+            var offset = await first.ReadMemoryAsync(new(session.Id, programId, "0000000000400000", 16, Offset: 0x78));
+            Assert.That(offset.Address, Is.EqualTo("0000000000400078"));
+            Assert.That((await first.ReadMemoryAsync(new(session.Id, programId, "0000000000400078", 16))).PreviousAddress, Is.EqualTo("0000000000400068"));
+            Assert.That((await first.ReadMemoryAsync(new(session.Id, programId, "0000000000400008", 16))).PreviousAddress, Is.EqualTo("0000000000400000"));
+            Assert.That((await first.DumpMemoryAsync(new(session.Id, programId, "0000000000400078", "000000000040007D"))).Text, Does.Contain("B8"));
+            Assert.That(await first.ReadPointerAsync(new(session.Id, programId, "0000000000400018")), Is.EqualTo("0000000000400078"));
+            var map = await first.GetImageMapAsync(new(session.Id, programId, 1, Mark: "0000000000400078"));
+            Assert.That(map.Segments.Single().Cells[0x78], Is.EqualTo('c'));
+            Assert.That(map.Segments.Single().Cells[0x10], Is.EqualTo('d'));
+            Assert.That(map.MarkCell, Is.EqualTo(0x78));
+            var tooFine = Assert.ThrowsAsync<RequestException>(() => first.GetImageMapAsync(new(session.Id, programId, 1, MaxCells: 10)));
+            Assert.That(tooFine!.Code, Is.EqualTo("ZoomTooFine"));
+            Assert.That(SessionManager.GetVisualizers().Select(item => item.Id), Is.EqualTo(new[] { "ascii", "codedata", "heatmap" }));
+            var picture = await first.VisualizeAsync(new(session.Id, programId, "codedata", "0000000000400000", 4096));
+            Assert.That(picture.Colors, Has.Length.EqualTo(126));
+            Assert.That(picture.Annotations.Select(item => item.Offset), Does.Contain(0x78L));
+            var pattern = await first.SearchMemoryAsync(new(session.Id, programId, "B8 2A ?? 00", Mode: SearchMode.Pattern));
+            Assert.That(pattern.Items.Select(hit => hit.Address), Does.Contain("0000000000400078"));
+            var instruction = (await first.GetDisassemblyAsync(new(session.Id, programId, "0000000000400078", 1))).Items.Single();
+            Assert.That(instruction.Label, Is.Not.Null);
+            Assert.That(instruction.Parts![0].Kind, Is.EqualTo("mnemonic"));
+            var notCall = Assert.ThrowsAsync<RequestException>(() => first.SetCallSiteAsync(new(session.Id, programId, "0000000000400078", true, session.Revision)));
+            Assert.That(notCall!.Code, Is.EqualTo("NotACall"));
+        }
+        await using var restored = new SessionManager(runtime!, store);
+        var values = await restored.GetInstructionRegisterValuesAsync(new(session.Id, programId, "0000000000400078"));
+        Assert.That(values.Values, Is.EqualTo(new RegisterValue[] { new("rcx", "10") }));
+        Assert.That((await restored.GetProgramPropertiesAsync(new(session.Id, programId))).TextEncoding, Is.EqualTo("iso-8859-1"));
+        var replayed = await restored.ReadMemoryAsync(new(session.Id, programId, "0000000000400010", 16));
+        Assert.That(replayed.Rows![0].Kinds![0], Is.EqualTo('d'));
+        Assert.That(restored.GetProcedures(new(session.Id)).Items.Select(item => item.Address), Does.Contain("000000000040007D"));
+        Assert.That((await restored.GetDisassemblyAsync(new(session.Id, programId, "000000000040007D", 1))).Items.Single().Label, Is.Not.Null,
+            "The marked procedure must be rescanned after restart.");
+    }
+
+    [AvaloniaTest]
+    public async Task MemoryViewSelectionCommandsAndProcedureListWorkInTheGui()
+    {
+        var dialogs = new ScriptedDialogs();
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(binary), dialogs: dialogs);
+        var window = new MainWindow { DataContext = model };
+        window.Show();
+        try
+        {
+            await model.ConnectAsync();
+            await model.OpenCommand.ExecuteAsync(null);
+            await model.ScanCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSession!.AnalysisStage, Is.EqualTo(AnalysisStage.Scanned), model.Status);
+            model.SelectedProcedure = model.FilteredProcedures.First();
+            await model.MemoryCommand.ExecuteAsync(null);
+            var document = model.OpenDocuments.OfType<MemoryDocument>().Single();
+            Assert.That(document.Instructions, Is.Not.Empty);
+            Assert.That(document.ImageMap!.Segments, Is.Not.Empty);
+            Assert.That(document.Visualization, Is.Not.Null);
+            document.SelectRange(0, 5);
+            await document.SelectCommand!.ExecuteAsync(null);
+            Assert.That(document.SelectionSummary, Does.Contain("(6 bytes)"));
+            await document.CopyCommand!.ExecuteAsync(null);
+            Assert.That(dialogs.Clipboard, Does.Contain("B8"), model.Status);
+            var start = document.SelectionStartAddress!;
+            await document.MapNavigateCommand!.ExecuteAsync(new(document.Regions[0].Address, 0));
+            Assert.That(document.Rows, Has.Count.GreaterThan(1), model.Status);
+            dialogs.Prompts.Enqueue("i32");
+            document.SelectRange(16, 16);
+            await document.MarkTypeCommand!.ExecuteAsync(null);
+            Assert.That(model.Status, Does.Contain("Marked"));
+            var page = await client.ReadMemoryAsync(new(model.SelectedSession!.Id, document.Program.Id, document.Address, 64));
+            Assert.That(page.Rows![1].Kinds![0], Is.EqualTo('d'));
+            document.PcRelative = true;
+            for (var i = 0; i < 100 && model.IsBusy; ++i) await Task.Delay(20);
+            await document.MapNavigateCommand!.ExecuteAsync(new(start, 0));
+            Assert.That(document.Address, Is.EqualTo(start));
+            document.SelectedVisualizer = document.Visualizers.Single(item => item.Id == "heatmap");
+            for (var i = 0; i < 100 && model.IsBusy; ++i) await Task.Delay(20);
+            Assert.That(document.Visualization!.Colors, Is.Not.Empty);
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.That(window.GetVisualDescendants().OfType<HexViewControl>().Single().Rows, Is.SameAs(document.Rows));
+
+            model.SortProceduresCommand.Execute("Name");
+            for (var i = 0; i < 100 && model.FilteredProcedures.Count == 0; ++i) await Task.Delay(25);
+            Assert.That(model.FilteredProcedures, Is.Not.Empty, model.Status);
+            var procedure = model.FilteredProcedures.First();
+            model.SelectedProcedure = procedure;
+            await model.DebugTraceCommand.ExecuteAsync(null);
+            for (var i = 0; i < 100 && !model.FilteredProcedures.Any(item => item.Id == procedure.Id && item.DebugTrace); ++i) await Task.Delay(25);
+            Assert.That(model.FilteredProcedures.Single(item => item.Id == procedure.Id).DecoratedName, Does.EndWith(" (D)"), model.Status);
+            dialogs.Procedure = async (user, check) =>
+            {
+                Assert.That((await check("int gui_edited(void)")).Name, Is.EqualTo("gui_edited"));
+                return new ProcedureEdit(user.Name, "int gui_edited(void)", true, false, false, false, null);
+            };
+            model.SelectedProcedure = model.FilteredProcedures.Single(item => item.Id == procedure.Id);
+            await model.EditProcedureCommand.ExecuteAsync(null);
+            Assert.That((await client.GetProcedureUserAsync(new(model.SelectedSession!.Id, procedure.Id))).Name, Is.EqualTo("gui_edited"), model.Status);
+            model.ProcedureBaseFilter = ProcedureFilter.Leaves;
+            for (var i = 0; i < 100 && model.ProcedureSummary.StartsWith("Searching", StringComparison.Ordinal); ++i) await Task.Delay(25);
+            Assert.That(model.FilteredProcedures.All(item => item.IsLeaf), Is.True);
         }
         finally { window.Close(); }
     }

@@ -3,40 +3,110 @@
         xmlns:vm="using:Reko.Modern.Avalonia"
         x:Class="Reko.Modern.Avalonia.MainWindow"
         x:DataType="vm:MainViewModel"
-        Title="Reko - Process-hosted Decompiler"
-        Width="1280" Height="850" MinWidth="800" MinHeight="500">
+        Title="{Binding WindowTitle}"
+        Width="1280" Height="850" MinWidth="800" MinHeight="500"
+        DragDrop.AllowDrop="True">
   <Window.KeyBindings>
     <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />
+    <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveProjectCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveProjectAsCommand}" />
+    <KeyBinding Gesture="Ctrl+F" Command="{Binding ShowSearchCommand}" />
+    <KeyBinding Gesture="Ctrl+M" Command="{Binding MemoryCommand}" />
+    <KeyBinding Gesture="Ctrl+R" Command="{Binding RefreshCommand}" />
     <KeyBinding Gesture="F5" Command="{Binding DecompileCommand}" />
+    <KeyBinding Gesture="F8" Command="{Binding NextSearchResultCommand}" />
+    <KeyBinding Gesture="Shift+F8" Command="{Binding PreviousSearchResultCommand}" />
   </Window.KeyBindings>
   <Grid RowDefinitions="Auto,Auto,*,Auto">
     <Menu>
       <MenuItem Header="_File">
-        <MenuItem Header="_Open binary..." Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
-        <MenuItem Header="Open _raw image..." Command="{Binding OpenRawCommand}" />
+        <MenuItem Header="_Open..." Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
+        <MenuItem Header="Op_en As (raw image)..." Command="{Binding OpenRawCommand}" />
+        <MenuItem Header="Open asse_mbler file..." Command="{Binding OpenAssemblerCommand}" />
+        <MenuItem Header="_Save" Command="{Binding SaveProjectCommand}" InputGesture="Ctrl+S" />
+        <MenuItem Header="Save _As..." Command="{Binding SaveProjectAsCommand}" InputGesture="Ctrl+Shift+S" />
+        <MenuItem Header="Close projec_t" Command="{Binding CloseProjectCommand}" />
+        <Separator />
+        <MenuItem Header="New script file..." Command="{Binding NewScriptCommand}" />
+        <MenuItem Header="Add _binary file..." Command="{Binding AddBinaryCommand}" />
+        <MenuItem Header="Add _metadata file..." Command="{Binding AddMetadataCommand}" />
+        <MenuItem Header="Add scri_pt file..." Command="{Binding AddScriptCommand}" />
+        <Separator />
         <MenuItem Header="_Refresh sessions" Command="{Binding RefreshCommand}" />
+        <MenuItem x:Name="RecentFilesMenu" Header="Recent _files" />
+        <Separator />
+        <MenuItem Header="E_xit" Click="ExitClicked" />
       </MenuItem>
-      <MenuItem Header="_Analysis">
-        <MenuItem Header="_Decompile" Command="{Binding DecompileCommand}" InputGesture="F5" />
-        <MenuItem Header="_Cancel analysis" Command="{Binding CancelCommand}" />
+      <MenuItem Header="_Edit">
+        <MenuItem Header="_Find bytes or text..." Command="{Binding ShowSearchCommand}" InputGesture="Ctrl+F" />
+        <MenuItem Header="Next search result" Command="{Binding NextSearchResultCommand}" InputGesture="F8" />
+        <MenuItem Header="Previous search result" Command="{Binding PreviousSearchResultCommand}" InputGesture="Shift+F8" />
+        <MenuItem Header="_Rename procedure" Command="{Binding RenameCommand}" />
+        <MenuItem Header="Apply procedure _signature" Command="{Binding EditSignatureCommand}" />
+        <MenuItem Header="P_roperties" Command="{Binding ProjectPropertiesCommand}" InputGesture="Alt+Enter" />
       </MenuItem>
       <MenuItem Header="_View">
         <MenuItem Header="Procedure _source" Command="{Binding OpenProcedureCommand}" />
         <MenuItem Header="_Disassembly" Command="{Binding DisassemblyCommand}" />
-        <MenuItem Header="_Memory" Command="{Binding MemoryCommand}" />
+        <MenuItem Header="_Memory View" Command="{Binding MemoryCommand}" InputGesture="Ctrl+M" />
+        <MenuItem Header="_Imports" Command="{Binding OpenImportsCommand}" />
+        <MenuItem Header="_Find results" Command="{Binding ShowSearchCommand}" InputGesture="Ctrl+F" />
+        <MenuItem Header="_Call graph" Command="{Binding LoadCallGraphCommand}" />
+        <MenuItem Header="_Resources" Command="{Binding LoadResourcesCommand}" />
+        <Separator />
+        <MenuItem Header="_Project" Command="{Binding ShowToolCommand}" CommandParameter="Project" />
+        <MenuItem Header="Pro_cedures" Command="{Binding ShowToolCommand}" CommandParameter="Procedures" />
+        <MenuItem Header="Memory _segments" Command="{Binding ShowToolCommand}" CommandParameter="Memory" />
+        <MenuItem Header="_Diagnostics" Command="{Binding ShowToolCommand}" CommandParameter="Diagnostics" />
+        <MenuItem Header="C_onsole" Command="{Binding ShowToolCommand}" CommandParameter="Output" />
+      </MenuItem>
+      <MenuItem Header="_Actions">
+        <MenuItem Header="_Scan binaries" Command="{Binding ScanCommand}" />
+        <MenuItem Header="_Decompile" Command="{Binding DecompileCommand}" InputGesture="F5" />
+        <MenuItem Header="_Cancel analysis" Command="{Binding CancelCommand}" />
+      </MenuItem>
+      <MenuItem Header="_Tools">
+        <MenuItem Header="_Analysis options">
+          <MenuItem Header="Extract embedded resources" ToggleType="CheckBox" IsChecked="{Binding ExtractResources}"
+                    IsEnabled="{Binding CanEditAnalysisOptions}" />
+          <MenuItem Header="Apply options to project" Command="{Binding SetAnalysisOptionsCommand}" />
+        </MenuItem>
+        <MenuItem Header="_Theme">
+          <MenuItem Header="System" Click="SystemThemeClicked" />
+          <MenuItem Header="Light" Click="LightThemeClicked" />
+          <MenuItem Header="Dark" Click="DarkThemeClicked" />
+        </MenuItem>
+      </MenuItem>
+      <MenuItem Header="_Windows">
+        <MenuItem Header="_Cascade" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="Cascade" />
+        <MenuItem Header="Tile _Vertically" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="TileVertical" />
+        <MenuItem Header="Tile _Horizontally" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="TileHorizontal" />
+        <MenuItem Header="_Tabbed documents" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="Tabbed" />
+        <MenuItem Header="C_lose All Windows" Command="{Binding CloseAllDocumentsCommand}" />
+        <Separator />
         <MenuItem Header="_Reset layout" Command="{Binding ResetLayoutCommand}" />
       </MenuItem>
+      <MenuItem Header="_Help">
+        <MenuItem Header="_About Decompiler..." Command="{Binding AboutCommand}" />
+      </MenuItem>
     </Menu>
-    <Border Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="#404040" Padding="8">
+    <Border Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Padding="6">
       <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button Content="Open binary" Command="{Binding OpenCommand}" />
-        <Button Content="Decompile" Command="{Binding DecompileCommand}" />
-        <Button Content="Cancel" Command="{Binding CancelCommand}" />
-        <TextBlock Text="Shared host state - independent frontend" VerticalAlignment="Center" Margin="16,0" Opacity="0.6" />
+        <Button Classes="compact" Content="Open..." Command="{Binding OpenCommand}" />
+        <Button Classes="compact" Content="Save" Command="{Binding SaveProjectCommand}" />
+        <Button Classes="compact" Content="Scan" Command="{Binding ScanCommand}" />
+        <Button Classes="compact" Content="Decompile" Command="{Binding DecompileCommand}" />
+        <Button Classes="compact" Content="Cancel" Command="{Binding CancelCommand}" />
+        <Separator />
+        <Button Classes="compact" Content="Memory View" Command="{Binding MemoryCommand}" />
+        <Button Classes="compact" Content="Source" Command="{Binding OpenProcedureCommand}" />
+        <Button Classes="compact" Content="Find..." Command="{Binding ShowSearchCommand}" />
+        <TextBlock Text="{Binding SelectedSession.InputPath}" VerticalAlignment="Center" Margin="12,0" Opacity="0.6"
+                   MaxWidth="500" TextTrimming="CharacterEllipsis" />
       </StackPanel>
     </Border>
     <DockControl Grid.Row="2" Layout="{Binding Layout}" />
-    <Border Grid.Row="3" Background="#252525" Padding="10,6">
+    <Border Grid.Row="3" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}" Padding="10,6">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" />
         <ProgressBar Grid.Column="1" Width="150" Height="5" IsIndeterminate="True" IsVisible="{Binding IsBusy}" />

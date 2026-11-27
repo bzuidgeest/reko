@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
@@ -109,22 +110,64 @@ public sealed class RpcServer
                 throw new RequestException("InvalidRequest", "A nonempty request ID is required.");
             object result = request.Method switch
             {
-                "host.info" => new HostInfo(WireProtocol.Version, runtime.DirectoryPath, sessions.InstanceId),
+                "host.info" => new HostInfo(WireProtocol.Version, runtime.DirectoryPath, sessions.InstanceId, EngineVersion),
                 "host.formats" => await sessions.GetFormatsAsync().WaitAsync(cancellation),
                 "state.snapshot" => sessions.GetState(),
                 "state.changes" => await sessions.GetChangesAsync(Read<ChangeRequest>(request), cancellation),
                 "sessions.list" => sessions.ListSessions(),
                 "sessions.open" => await sessions.OpenAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
                 "sessions.get" => sessions.GetSession(Read<SessionRequest>(request).SessionId),
+                "sessions.project-details" => await sessions.GetProjectDetailsAsync(Read<SessionRequest>(request)).WaitAsync(cancellation),
+                "sessions.edit-input" => await sessions.EditProjectInputAsync(Read<ProjectInputRequest>(request)).WaitAsync(cancellation),
+                "sessions.analysis-options" => sessions.SetAnalysisOptions(Read<SetAnalysisOptionsRequest>(request)),
+                "sessions.save-project" => await sessions.SaveProjectAsync(Read<SaveProjectRequest>(request)).WaitAsync(cancellation),
+                "sessions.close" => await sessions.CloseSessionAsync(Read<CloseSessionRequest>(request)).WaitAsync(cancellation),
+                "sessions.new-script" => await sessions.CreateScriptAsync(Read<NewScriptRequest>(request)).WaitAsync(cancellation),
+                "sessions.read-file" => await sessions.ReadProjectFileAsync(Read<ProjectFileRequest>(request)).WaitAsync(cancellation),
+                "sessions.write-script" => await sessions.WriteScriptAsync(Read<WriteScriptRequest>(request)).WaitAsync(cancellation),
+                "host.assemblers" => await sessions.GetAssemblersAsync().WaitAsync(cancellation),
+                "programs.properties" => await sessions.GetProgramPropertiesAsync(Read<ProgramPropertiesRequest>(request)).WaitAsync(cancellation),
+                "programs.set-properties" => await sessions.SetProgramPropertiesAsync(Read<SetProgramPropertiesRequest>(request)).WaitAsync(cancellation),
+                "programs.segments" => await sessions.GetSegmentsAsync(Read<ProgramRequest>(request)).WaitAsync(cancellation),
+                "programs.segment-procedures" => await sessions.GetSegmentProceduresAsync(Read<SegmentProcedureRequest>(request)).WaitAsync(cancellation),
+                "programs.globals" => await sessions.GetGlobalsAsync(Read<GlobalsRequest>(request)).WaitAsync(cancellation),
+                "programs.references" => await sessions.FindReferencesAsync(Read<ReferencesRequest>(request)).WaitAsync(cancellation),
+                "programs.load-symbols" => await sessions.LoadSymbolsAsync(Read<SymbolsRequest>(request)).WaitAsync(cancellation),
+                "procedures.user" => await sessions.GetProcedureUserAsync(Read<ProcedureUserRequest>(request)).WaitAsync(cancellation),
+                "procedures.edit" => await sessions.EditProcedureAsync(Read<EditProcedureRequest>(request)).WaitAsync(cancellation),
+                "procedures.debug-trace" => await sessions.SetDebugTraceAsync(Read<DebugTraceRequest>(request)).WaitAsync(cancellation),
+                "procedures.check-signature" => await sessions.CheckSignatureAsync(Read<SignatureCheckRequest>(request)).WaitAsync(cancellation),
+                "procedures.mark" => await sessions.MarkProcedureAsync(Read<MarkProcedureRequest>(request)).WaitAsync(cancellation),
+                "memory.mark-type" => await sessions.MarkTypeAsync(Read<MarkTypeRequest>(request)).WaitAsync(cancellation),
+                "memory.dump" => await sessions.DumpMemoryAsync(Read<RangeRequest>(request)).WaitAsync(cancellation),
+                "memory.read-pointer" => await sessions.ReadPointerAsync(Read<AddressRequest>(request)).WaitAsync(cancellation),
+                "memory.image-map" => await sessions.GetImageMapAsync(Read<ImageMapRequest>(request)).WaitAsync(cancellation),
+                "memory.visualizers" => SessionManager.GetVisualizers(),
+                "memory.visualize" => await sessions.VisualizeAsync(Read<VisualizeRequest>(request)).WaitAsync(cancellation),
+                "memory.text-encodings" => SessionManager.GetTextEncodings(),
+                "programs.set-text-encoding" => await sessions.SetTextEncodingAsync(Read<SetTextEncodingRequest>(request)).WaitAsync(cancellation),
+                "disassembly.register-values" => await sessions.GetInstructionRegisterValuesAsync(Read<AddressRequest>(request)).WaitAsync(cancellation),
+                "disassembly.set-register-values" => await sessions.SetInstructionRegisterValuesAsync(Read<SetInstructionRegisterValuesRequest>(request)).WaitAsync(cancellation),
+                "disassembly.call-site" => await sessions.GetCallSiteAsync(Read<AddressRequest>(request)).WaitAsync(cancellation),
+                "disassembly.set-call-site" => await sessions.SetCallSiteAsync(Read<SetCallSiteRequest>(request)).WaitAsync(cancellation),
+                "procedures.register-values" => await sessions.GetRegisterValuesAsync(Read<RegisterValuesRequest>(request)).WaitAsync(cancellation),
+                "procedures.set-register-values" => await sessions.SetRegisterValuesAsync(Read<SetRegisterValuesRequest>(request)).WaitAsync(cancellation),
                 "jobs.start" => sessions.Start(Read<SessionRequest>(request).SessionId),
+                "jobs.scan" => sessions.StartScan(Read<SessionRequest>(request).SessionId),
                 "jobs.get" => sessions.GetJob(Read<JobRequest>(request).JobId),
                 "jobs.cancel" => sessions.Cancel(Read<JobRequest>(request).JobId),
                 "procedures.list" => sessions.GetProcedures(Read<ProcedureRequest>(request)),
                 "procedures.get" => await sessions.GetProcedureAsync(Read<ProcedureDetailRequest>(request)).WaitAsync(cancellation),
                 "procedures.rename" => await sessions.RenameProcedureAsync(Read<RenameProcedureRequest>(request)).WaitAsync(cancellation),
+                "procedures.signature" => await sessions.EditProcedureSignatureAsync(Read<EditProcedureSignatureRequest>(request)).WaitAsync(cancellation),
                 "memory.map" => await sessions.GetMemoryMapAsync(Read<ProgramRequest>(request)).WaitAsync(cancellation),
                 "memory.read" => await sessions.ReadMemoryAsync(Read<MemoryRequest>(request)).WaitAsync(cancellation),
+                "memory.search" => await sessions.SearchMemoryAsync(Read<SearchRequest>(request)).WaitAsync(cancellation),
                 "disassembly.read" => await sessions.GetDisassemblyAsync(Read<DisassemblyRequest>(request)).WaitAsync(cancellation),
+                "callgraph.read" => await sessions.GetCallGraphAsync(Read<CallGraphRequest>(request)).WaitAsync(cancellation),
+                "resources.list" => await sessions.ListResourcesAsync(Read<ResourceListRequest>(request)).WaitAsync(cancellation),
+                "resources.read" => await sessions.ReadResourceAsync(Read<ResourceRequest>(request)).WaitAsync(cancellation),
+                "imports.list" => await sessions.GetImportsAsync(Read<ImportListRequest>(request)).WaitAsync(cancellation),
                 "outputs.list" => sessions.ListOutputs(Read<SessionRequest>(request).SessionId),
                 "outputs.read" => sessions.GetOutput(Read<OutputRequest>(request)),
                 _ => throw new RequestException("UnknownMethod", "The requested method is not supported.")
@@ -150,6 +193,10 @@ public sealed class RpcServer
         }
         replies.Enqueue(new(identity, response));
     }
+
+    private static readonly string? EngineVersion = typeof(Reko.Core.Program).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(Reko.Core.Program).Assembly.GetName().Version?.ToString();
 
     private static RpcResponse Failure(Guid id, string code, string message) => new(WireProtocol.Version, id, null, new(code, message));
     private static T Read<T>(RpcRequest request)

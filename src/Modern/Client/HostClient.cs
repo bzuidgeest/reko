@@ -38,6 +38,78 @@ public sealed class HostClient
         CallAsync<SessionInfo>("sessions.open", new OpenBinaryRequest(path, options), token);
     public Task<SessionInfo> RenameProcedureAsync(RenameProcedureRequest request, CancellationToken token = default) =>
         CallAsync<SessionInfo>("procedures.rename", request, token);
+    public Task<SessionInfo> EditProcedureSignatureAsync(EditProcedureSignatureRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("procedures.signature", request, token);
+    public Task<SessionInfo> SetAnalysisOptionsAsync(SetAnalysisOptionsRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.analysis-options", request, token);
+    public Task<SavedProject> SaveProjectAsync(SaveProjectRequest request, CancellationToken token = default) =>
+        CallAsync<SavedProject>("sessions.save-project", request, token);
+    public Task<SessionInfo> CloseSessionAsync(CloseSessionRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.close", request, token);
+    public Task<SessionInfo> OpenAssemblerAsync(string path, string architecture, string? loadAddress = null,
+        CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.open", new OpenBinaryRequest(path, AssemblerArchitecture: architecture,
+            AssemblerLoadAddress: loadAddress), token);
+    public Task<AssemblerCatalog> GetAssemblersAsync(CancellationToken token = default) =>
+        CallAsync<AssemblerCatalog>("host.assemblers", new { }, token);
+    public Task<SessionInfo> CreateScriptAsync(NewScriptRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.new-script", request, token);
+    public Task<ProjectFileText> ReadProjectFileAsync(ProjectFileRequest request, CancellationToken token = default) =>
+        CallAsync<ProjectFileText>("sessions.read-file", request, token);
+    public Task<SessionInfo> WriteScriptAsync(WriteScriptRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.write-script", request, token);
+    public Task<ProgramProperties> GetProgramPropertiesAsync(ProgramPropertiesRequest request, CancellationToken token = default) =>
+        CallAsync<ProgramProperties>("programs.properties", request, token);
+    public Task<SessionInfo> SetProgramPropertiesAsync(SetProgramPropertiesRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("programs.set-properties", request, token);
+    public Task<SegmentInfo[]> GetSegmentsAsync(ProgramRequest request, CancellationToken token = default) =>
+        CallAsync<SegmentInfo[]>("programs.segments", request, token);
+    public Task<ProcedurePage> GetSegmentProceduresAsync(SegmentProcedureRequest request, CancellationToken token = default) =>
+        CallAsync<ProcedurePage>("programs.segment-procedures", request, token);
+    public Task<GlobalsPage> GetGlobalsAsync(GlobalsRequest request, CancellationToken token = default) =>
+        CallAsync<GlobalsPage>("programs.globals", request, token);
+    public Task<SearchPage> FindReferencesAsync(ReferencesRequest request, CancellationToken token = default) =>
+        CallAsync<SearchPage>("programs.references", request, token);
+    public Task<SymbolList> LoadSymbolsAsync(SymbolsRequest request, CancellationToken token = default) =>
+        CallAsync<SymbolList>("programs.load-symbols", request, token);
+    public Task<RegisterValues> GetRegisterValuesAsync(RegisterValuesRequest request, CancellationToken token = default) =>
+        CallAsync<RegisterValues>("procedures.register-values", request, token);
+    public Task<SessionInfo> SetRegisterValuesAsync(SetRegisterValuesRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("procedures.set-register-values", request, token);
+    public Task<ProcedureUser> GetProcedureUserAsync(ProcedureUserRequest request, CancellationToken token = default) =>
+        CallAsync<ProcedureUser>("procedures.user", request, token);
+    public Task<SessionInfo> EditProcedureAsync(EditProcedureRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("procedures.edit", request, token);
+    public Task<SessionInfo> SetDebugTraceAsync(DebugTraceRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("procedures.debug-trace", request, token);
+    public Task<SignatureCheck> CheckSignatureAsync(SignatureCheckRequest request, CancellationToken token = default) =>
+        CallAsync<SignatureCheck>("procedures.check-signature", request, token);
+    public Task<SessionInfo> MarkProcedureAsync(MarkProcedureRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("procedures.mark", request, token);
+    public Task<MarkedItem> MarkTypeAsync(MarkTypeRequest request, CancellationToken token = default) =>
+        CallAsync<MarkedItem>("memory.mark-type", request, token);
+    public Task<DumpText> DumpMemoryAsync(RangeRequest request, CancellationToken token = default) =>
+        CallAsync<DumpText>("memory.dump", request, token);
+    public Task<string> ReadPointerAsync(AddressRequest request, CancellationToken token = default) =>
+        CallAsync<string>("memory.read-pointer", request, token);
+    public Task<ImageMapView> GetImageMapAsync(ImageMapRequest request, CancellationToken token = default) =>
+        CallAsync<ImageMapView>("memory.image-map", request, token);
+    public Task<VisualizerInfo[]> GetVisualizersAsync(CancellationToken token = default) =>
+        CallAsync<VisualizerInfo[]>("memory.visualizers", new { }, token);
+    public Task<Visualization> VisualizeAsync(VisualizeRequest request, CancellationToken token = default) =>
+        CallAsync<Visualization>("memory.visualize", request, token);
+    public Task<TextEncodingInfo[]> GetTextEncodingsAsync(CancellationToken token = default) =>
+        CallAsync<TextEncodingInfo[]>("memory.text-encodings", new { }, token);
+    public Task<SessionInfo> SetTextEncodingAsync(SetTextEncodingRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("programs.set-text-encoding", request, token);
+    public Task<InstructionRegisterValues> GetInstructionRegisterValuesAsync(AddressRequest request, CancellationToken token = default) =>
+        CallAsync<InstructionRegisterValues>("disassembly.register-values", request, token);
+    public Task<SessionInfo> SetInstructionRegisterValuesAsync(SetInstructionRegisterValuesRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("disassembly.set-register-values", request, token);
+    public Task<CallSiteInfo> GetCallSiteAsync(AddressRequest request, CancellationToken token = default) =>
+        CallAsync<CallSiteInfo>("disassembly.call-site", request, token);
+    public Task<SessionInfo> SetCallSiteAsync(SetCallSiteRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("disassembly.set-call-site", request, token);
     public Task<ProcedureDetail> GetProcedureAsync(ProcedureDetailRequest request, CancellationToken token = default) =>
         CallAsync<ProcedureDetail>("procedures.get", request, token);
     public Task<MemoryRegionInfo[]> GetMemoryMapAsync(Guid sessionId, Guid programId, CancellationToken token = default) =>
@@ -46,20 +118,38 @@ public sealed class HostClient
         CallAsync<MemoryChunk>("memory.read", request, token);
     public Task<DisassemblyPage> GetDisassemblyAsync(DisassemblyRequest request, CancellationToken token = default) =>
         CallAsync<DisassemblyPage>("disassembly.read", request, token);
+    public Task<SearchPage> SearchMemoryAsync(SearchRequest request, CancellationToken token = default) =>
+        CallAsync<SearchPage>("memory.search", request, token);
+    public Task<CallGraphPage> GetCallGraphAsync(CallGraphRequest request, CancellationToken token = default) =>
+        CallAsync<CallGraphPage>("callgraph.read", request, token);
+    public Task<ResourcePage> GetResourcesAsync(ResourceListRequest request, CancellationToken token = default) =>
+        CallAsync<ResourcePage>("resources.list", request, token);
+    public Task<ResourceChunk> ReadResourceAsync(ResourceRequest request, CancellationToken token = default) =>
+        CallAsync<ResourceChunk>("resources.read", request, token);
+    public Task<ImportPage> GetImportsAsync(ImportListRequest request, CancellationToken token = default) =>
+        CallAsync<ImportPage>("imports.list", request, token);
     public Task<SessionInfo[]> ListSessionsAsync(CancellationToken token = default) =>
         CallAsync<SessionInfo[]>("sessions.list", new { }, token);
     public Task<SessionInfo> OpenBinaryAsync(string path, CancellationToken token = default) =>
         CallAsync<SessionInfo>("sessions.open", new OpenBinaryRequest(path), token);
     public Task<SessionInfo> GetSessionAsync(Guid sessionId, CancellationToken token = default) =>
         CallAsync<SessionInfo>("sessions.get", new SessionRequest(sessionId), token);
+    public Task<ProjectDetails> GetProjectDetailsAsync(Guid sessionId, CancellationToken token = default) =>
+        CallAsync<ProjectDetails>("sessions.project-details", new SessionRequest(sessionId), token);
+    public Task<SessionInfo> EditProjectInputAsync(ProjectInputRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.edit-input", request, token);
     public Task<JobInfo> DecompileAsync(Guid sessionId, CancellationToken token = default) =>
         CallAsync<JobInfo>("jobs.start", new SessionRequest(sessionId), token);
+    public Task<JobInfo> ScanAsync(Guid sessionId, CancellationToken token = default) =>
+        CallAsync<JobInfo>("jobs.scan", new SessionRequest(sessionId), token);
     public Task<JobInfo> GetJobAsync(Guid jobId, CancellationToken token = default) =>
         CallAsync<JobInfo>("jobs.get", new JobRequest(jobId), token);
     public Task<JobInfo> CancelJobAsync(Guid jobId, CancellationToken token = default) =>
         CallAsync<JobInfo>("jobs.cancel", new JobRequest(jobId), token);
     public Task<ProcedurePage> GetProceduresAsync(Guid sessionId, int offset = 0, int count = 200, CancellationToken token = default) =>
-        CallAsync<ProcedurePage>("procedures.list", new ProcedureRequest(sessionId, offset, count), token);
+        GetProceduresAsync(new ProcedureRequest(sessionId, offset, count), token);
+    public Task<ProcedurePage> GetProceduresAsync(ProcedureRequest request, CancellationToken token = default) =>
+        CallAsync<ProcedurePage>("procedures.list", request, token);
     public Task<OutputInfo[]> ListOutputsAsync(Guid sessionId, CancellationToken token = default) =>
         CallAsync<OutputInfo[]>("outputs.list", new SessionRequest(sessionId), token);
     public Task<OutputChunk> GetOutputAsync(Guid sessionId, Guid outputId, int offset = 0,

@@ -25,7 +25,7 @@ using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Reko.Core;
 using Reko.Core.Memory;
-using Reko.Gui.Visualizers;
+using Reko.Core.Visualizers;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;

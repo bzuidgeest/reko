@@ -23,24 +23,40 @@ using System.Collections.Generic;
 using Reko.Core;
 using Reko.Core.Memory;
 
-namespace Reko.Gui.Visualizers
+namespace Reko.Core.Visualizers
 {
+    /// <summary>
+    /// Highlights runs of printable ASCII characters.
+    /// </summary>
     public class AsciiStringVisualizer : Visualizer
     {
         private int threshold;
 
+        /// <summary>
+        /// Creates the visualizer.
+        /// </summary>
         public AsciiStringVisualizer()
         {
             this.threshold = 5;
         }
 
+        /// <inheritdoc/>
+
         public int DefaultLineLength => 64;
+
+        /// <inheritdoc/>
 
         public int DefaultZoom => 2;
 
+        /// <inheritdoc/>
+
         public bool IsLineLengthFixed => false;
+        /// <inheritdoc/>
         public bool TrackSelection => true;
+        /// <inheritdoc/>
         public bool ShowScrollbar => true;
+
+        /// <inheritdoc/>
 
         public int[] RenderBuffer(Program program, ByteMemoryArea bmem, Address addrStart, int length, int? mouse)
         {
@@ -103,6 +119,8 @@ namespace Reko.Gui.Visualizers
             }
             return colors;
         }
+
+        /// <inheritdoc/>
 
         public VisualAnnotation[] RenderAnnotations(Program program, Address addrStart, int length, int? mouse)
         {

@@ -81,13 +81,19 @@ public sealed partial class SessionManager
 
     private sealed record StoredOutput(OutputInfo Info, string Text);
     private sealed record StoredSession(int Version, SessionInfo Info, OpenBinaryRequest Request,
-        Dictionary<string, string> InputHashes, JobInfo? Job, ProcedureInfo[] Procedures, StoredOutput[] Outputs);
+        Dictionary<string, string> InputHashes, JobInfo? Job, ProcedureInfo[] Procedures, StoredOutput[] Outputs,
+        AnalysisOptions? AnalysisOptions = null, Dictionary<Guid, string>? ProcedureSignatures = null,
+        AnalysisStage? SavedAnalysisStage = null, ProjectInputEdit[]? ProjectEdits = null,
+        Dictionary<Guid, ProgramPropertyEdit>? ProgramPropertyEdits = null, Dictionary<Guid, RegisterValue[]>? ProcedureAssumptions = null,
+        StagedEdit[]? StagedEdits = null);
 
     private void Save(Session session)
     {
         var state = new StoredSession(1, session.Info, session.Request, session.InputHashes,
             session.Job is null ? null : Snapshot(session.Job), session.Procedures,
-            session.Outputs.Values.Select(output => new StoredOutput(output.Info, output.Text)).ToArray());
+            session.Outputs.Values.Select(output => new StoredOutput(output.Info, output.Text)).ToArray(),
+            session.AnalysisOptions, session.ProcedureSignatures, session.Info.AnalysisStage, session.ProjectEdits,
+            session.ProgramPropertyEdits, session.ProcedureAssumptions, session.StagedEdits.ToArray());
         var directory = Path.Combine(outputDirectory, session.Info.Id.ToString("N"));
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "session.json");
@@ -117,10 +123,21 @@ public sealed partial class SessionManager
                 || state.Request is null || state.InputHashes is null || state.Procedures is null || state.Outputs is null
                 || state.Info.Programs is null || state.Info.Programs.Count == 0)
                 throw new InvalidDataException($"Invalid or unsupported session manifest: {path}");
-            var session = new Session(state.Info, state.Request)
+            var analysisOptions = state.AnalysisOptions ?? state.Info.AnalysisOptions ?? new();
+            var stage = state.SavedAnalysisStage
+                ?? (state.Job?.State == JobState.Completed ? AnalysisStage.Completed : AnalysisStage.Initial);
+            if (!Enum.IsDefined(stage))
+                throw new InvalidDataException($"Invalid analysis stage in session manifest: {path}");
+            var session = new Session(state.Info with { AnalysisOptions = analysisOptions, AnalysisStage = stage }, state.Request)
             {
                 InputHashes = state.InputHashes,
                 Procedures = state.Procedures,
+                AnalysisOptions = analysisOptions,
+                ProcedureSignatures = state.ProcedureSignatures ?? [],
+                ProjectEdits = state.ProjectEdits ?? [],
+                ProgramPropertyEdits = state.ProgramPropertyEdits ?? [],
+                ProcedureAssumptions = state.ProcedureAssumptions ?? [],
+                StagedEdits = state.StagedEdits?.ToList() ?? [],
                 Outputs = state.Outputs.ToDictionary(output => output.Info.Id, output => (output.Info, output.Text))
             };
             if (state.Job is { } info)

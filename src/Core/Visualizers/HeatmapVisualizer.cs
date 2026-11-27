@@ -22,20 +22,29 @@ using Reko.Core;
 using Reko.Core.Memory;
 using System;
 
-namespace Reko.Gui.Visualizers
+namespace Reko.Core.Visualizers
 {
     /// <summary>
     /// Renders a memory area as a heatmap.
     /// </summary>
     public class HeatmapVisualizer : Visualizer
     {
+        /// <inheritdoc/>
         public int DefaultLineLength => 64;
+
+        /// <inheritdoc/>
 
         public int DefaultZoom => 2;
 
+        /// <inheritdoc/>
+
         public bool IsLineLengthFixed => false;
+        /// <inheritdoc/>
         public bool TrackSelection => true;
+        /// <inheritdoc/>
         public bool ShowScrollbar => true;
+
+        /// <inheritdoc/>
 
         public int[] RenderBuffer(Program program, ByteMemoryArea bmem, Address addrStart, int length, int? mouse)
         {
@@ -62,6 +71,8 @@ namespace Reko.Gui.Visualizers
             }
             return colors;
         }
+
+        /// <inheritdoc/>
 
         public VisualAnnotation[] RenderAnnotations(Program program, Address addrStart, int length, int? mouse)
         {

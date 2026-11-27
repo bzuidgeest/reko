@@ -1,7 +1,9 @@
 using System.ComponentModel.Design;
 using System.Security.Cryptography;
+using System.Text;
 using Reko.Core;
 using Reko.Core.Configuration;
+using Reko.Core.Graphs;
 using Reko.Core.Loading;
 using Reko.Core.Hll.C;
 using Reko.Core.Memory;
@@ -9,6 +11,7 @@ using Reko.Core.Services;
 using Reko.Loading;
 using Reko.Modern.Protocol;
 using Reko.Services;
+using Reko.Core.Serialization;
 
 namespace Reko.Modern.Host;
 
@@ -49,30 +52,57 @@ public sealed partial class SessionManager
         return Convert.ToHexString(SHA256.HashData(input));
     }
 
-    private Decompiler EnsureEngine(Session session)
+    public Task<ProjectDetails> GetProjectDetailsAsync(SessionRequest request) => OnEngine(() =>
+    {
+        var session = FindSession(request.SessionId);
+        var engine = EnsureEngine(session);
+        var programs = engine.Project.Programs.Select((program, index) =>
+            new ProgramDetails(session.Info.Programs[index].Id, program.Name, program.Architecture.Name,
+                program.Platform.Name, program.Location.FilesystemPath)).ToArray();
+        return new ProjectDetails(session.Info.Id, session.Info.InputPath, programs,
+            engine.Project.MetadataFiles.Select(file => file.Location?.FilesystemPath)
+                .OfType<string>().ToArray(),
+            engine.Project.ScriptFiles.Select(file => file.Location.FilesystemPath).ToArray(),
+            session.Info.Revision);
+    });
+
+    private Decompiler EnsureEngine(Session session, IReadOnlyDictionary<string, byte[]>? overrides = null)
     {
         if (session.Engine is { } existing)
             return existing;
-        foreach (var (path, hash) in session.InputHashes)
+        var comparer = PathComparer;
+        var overlay = new Dictionary<string, byte[]>(overrides ?? new Dictionary<string, byte[]>(), comparer);
+        string Hash(string path) => overlay.TryGetValue(path, out var bytes)
+            ? Convert.ToHexString(SHA256.HashData(bytes)) : HashInput(path);
+        if (!session.IsCandidate)
         {
-            if (!File.Exists(path) || HashInput(path) != hash)
-                throw new RequestException("InputChanged", $"Referenced input is missing or has changed: {path}. Cached results remain available; reopen the input for new analysis.");
+            foreach (var (path, hash) in session.InputHashes)
+            {
+                if (!File.Exists(path) || HashInput(path) != hash)
+                    throw new RequestException("InputChanged", $"Referenced input is missing or has changed: {path}. Cached results remain available; reopen the input for new analysis.");
+            }
         }
         var debugDirectory = Path.Combine(outputDirectory, session.Info.Id.ToString("N"), "debug");
         Directory.CreateDirectory(debugDirectory);
         var services = CreateServices(session.Listener, debugDirectory);
         try
         {
-            var loader = new Loader(services);
-            var rootHash = HashInput(session.Request.Path);
+            var rootBytes = File.ReadAllBytes(session.Request.Path);
+            var rootHash = Convert.ToHexString(SHA256.HashData(rootBytes));
+            var loaderOverlay = new Dictionary<string, byte[]>(overlay, comparer);
+            var isProjectFile = session.Request.Raw is null && session.Request.AssemblerArchitecture is null
+                && TryReadProject(rootBytes, out _);
+            if (isProjectFile && session.ProjectEdits.Length > 0)
+                loaderOverlay[session.Request.Path] = EditProjectFile(rootBytes, session.Request.Path, session.ProjectEdits);
+            var loader = new OverlayLoader(services, loaderOverlay);
             var location = ImageLocation.FromUri(session.Request.Path);
+            var configuration = services.RequireService<IConfigurationService>();
             ILoadedImage input;
             if (session.Request.Raw is { } raw)
             {
                 if (string.IsNullOrWhiteSpace(raw.Architecture) || string.IsNullOrWhiteSpace(raw.Platform)
                     || string.IsNullOrWhiteSpace(raw.LoadAddress) || string.IsNullOrWhiteSpace(raw.EntryPoint))
                     throw new RequestException("InvalidRawOptions", "Specify architecture, platform, load address and entry point.");
-                var configuration = services.RequireService<IConfigurationService>();
                 var architecture = configuration.GetArchitecture(raw.Architecture);
                 if (architecture is null || !architecture.TryParseAddress(raw.LoadAddress, out _)
                     || !architecture.TryParseAddress(raw.EntryPoint, out _)
@@ -87,9 +117,15 @@ public sealed partial class SessionManager
                     EntryPoint = new EntryPointDefinition { Address = raw.EntryPoint }
                 });
             }
+            else if (session.Request.AssemblerArchitecture is { } assemblerArchitecture)
+                input = Assemble(services, loader, location, assemblerArchitecture, session.Request.AssemblerLoadAddress);
             else
             {
-                input = loader.Load(location);
+                try { input = loader.Load(location); }
+                catch (Exception exception) when (isProjectFile && exception is InvalidOperationException or ApplicationException or BadImageFormatException)
+                {
+                    throw new RequestException("LoadFailed", $"The project could not be loaded: {exception.Message}");
+                }
             }
             var project = input switch
             {
@@ -97,43 +133,78 @@ public sealed partial class SessionManager
                 Project loaded => loaded,
                 _ => throw new RequestException("UnsupportedInput", "Use a recognized binary, a Reko project, or provide raw-image options.")
             };
-            if (project.Programs.Count == 0 || session.Listener.HasErrors)
-                throw new RequestException("LoadFailed", "The project has no programs or the loader reported errors. See host diagnostics.");
+            if (session.Listener.HasErrors)
+                throw new RequestException("LoadFailed", "The loader reported errors. See host diagnostics.");
+            if (!isProjectFile)
+            {
+                ApplyProjectEdits(project, loader, session.ProjectEdits);
+                if (session.ProjectEdits.Any(edit => edit.Kind == ProjectInputKind.Script && edit.Add))
+                    project.FireScriptEvent(Reko.Core.Scripts.ScriptEvent.OnProgramLoaded);
+                if (session.Listener.HasErrors)
+                    throw new RequestException("LoadFailed", "The loader reported errors while applying project inputs.");
+            }
+            if (project.Programs.Count == 0)
+                throw new RequestException("InvalidProject", "A project must contain at least one program.");
+            foreach (var edit in session.ProjectEdits.Where(edit => edit.Add && edit.Kind == ProjectInputKind.Binary))
+            {
+                var added = project.Programs.FirstOrDefault(program => comparer.Equals(program.Location.FilesystemPath, edit.Path))
+                    ?? throw new RequestException("UnsupportedInput", "Add a recognized binary, not a project or archive.");
+                var first = project.Programs[0];
+                if (added.Architecture.Name != first.Architecture.Name || added.Platform.Name != first.Platform.Name)
+                    throw new RequestException("IncompatibleProgram", "Added binaries must use the project's architecture and platform.");
+            }
             if (session.Request.Raw is { } options
                 && !project.Programs[0].SegmentMap.TryFindSegment(ParseAddress(project.Programs[0], options.EntryPoint), out _))
                 throw new RequestException("InvalidRawOptions", "The entry point is outside the loaded image.");
             var programs = project.Programs.Select(program =>
                 new ProgramInfo(Guid.NewGuid(), program.Name, program.Architecture.Name)).ToArray();
-            if (session.Info.Programs.Count > 0)
+            if (session.RebuildProgramIds is { } ids)
+            {
+                programs = project.Programs.Select((program, index) =>
+                    programs[index] with { Id = ids.GetValueOrDefault(program.Location.FilesystemPath, programs[index].Id) }).ToArray();
+            }
+            else if (session.Info.Programs.Count > 0)
             {
                 if (!session.Info.Programs.Select(program => (program.Name, program.Architecture))
                     .SequenceEqual(programs.Select(program => (program.Name, program.Architecture))))
                     throw new RequestException("InputChanged", "The loaded project's program layout no longer matches its saved snapshot.");
                 programs = session.Info.Programs.ToArray();
             }
-            var hashes = new Dictionary<string, string> { [session.Request.Path] = rootHash };
+            var hashes = new Dictionary<string, string>(comparer) { [session.Request.Path] = rootHash };
             foreach (var (program, index) in project.Programs.Select((program, index) => (program, index)))
             {
+                if (session.ProgramPropertyEdits.TryGetValue(programs[index].Id, out var properties))
+                    ApplyProgramProperties(services, loader, project, program, properties);
                 var path = program.Location.FilesystemPath;
-                hashes[path] = HashInput(path);
+                hashes[path] = Hash(path);
                 var directory = Path.Combine(outputDirectory, session.Info.Id.ToString("N"), programs[index].Id.ToString("N"));
                 Directory.CreateDirectory(directory);
                 program.SourceDirectory = directory;
                 program.IncludeDirectory = directory;
                 program.DisassemblyDirectory = directory;
                 program.ResourcesDirectory = Path.Combine(directory, "resources");
-                program.User.ExtractResources = false;
+                program.User.ExtractResources = session.AnalysisOptions.ExtractResources;
             }
+            ReplayEdits(session, id => project.Programs[Array.FindIndex(programs, program => program.Id == id)], null, AnalysisStage.Initial);
             foreach (var dependency in project.MetadataFiles.Select(file => file.Location).OfType<ImageLocation>()
                 .Concat(project.ScriptFiles.Select(file => file.Location)))
-                hashes[dependency.FilesystemPath] = HashInput(dependency.FilesystemPath);
+                hashes[dependency.FilesystemPath] = Hash(dependency.FilesystemPath);
+            foreach (var (path, hash) in session.InputHashes)
+            {
+                if (hashes.TryGetValue(path, out var current) ? current != hash : !session.IsCandidate)
+                    throw new RequestException("InputChanged", $"Referenced input changed while loading: {path}.");
+            }
             if (HashInput(session.Request.Path) != rootHash)
                 throw new RequestException("InputChanged", "The input changed while it was being loaded.");
             var engine = new Decompiler(project, services);
             services.RequireService<IDecompilerService>().Decompiler = engine;
             lock (gate)
             {
-                session.Info = session.Info with { Programs = programs };
+                session.Info = session.Info with
+                {
+                    Programs = programs,
+                    ProjectPath = session.Info.ProjectPath ?? (isProjectFile ? session.Request.Path : null)
+                };
                 session.InputHashes = hashes;
                 session.Services = services;
                 session.Engine = engine;
@@ -147,6 +218,87 @@ public sealed partial class SessionManager
         }
     }
 
+    private static ILoadedImage Assemble(IServiceProvider services, Loader loader, ImageLocation location, string architectureName,
+        string? loadAddress)
+    {
+        var configuration = services.RequireService<IConfigurationService>();
+        var architecture = configuration.GetArchitectures().Any(item => item.Name == architectureName)
+            ? configuration.GetArchitecture(architectureName) : null;
+        if (architecture is null)
+            throw new RequestException("UnknownArchitecture", $"Unknown architecture: {architectureName}.");
+        // Segmented architectures default to the MS-DOS style base used by Reko's assembler tests.
+        Address address;
+        if (!string.IsNullOrWhiteSpace(loadAddress))
+        {
+            if (!architecture.TryParseAddress(loadAddress, out address))
+                throw new RequestException("InvalidAddress", $"Use a valid {architectureName} load address.");
+        }
+        else if (!architecture.TryParseAddress("0C00:0000", out address) && !architecture.TryParseAddress("00100000", out address))
+            throw new RequestException("InvalidAddress", $"Specify a load address for {architectureName}.");
+        Reko.Core.Assemblers.IAssembler assembler;
+        try { assembler = architecture.CreateAssembler(null); }
+        catch (Exception exception) when (exception is NotSupportedException or NotImplementedException)
+        {
+            throw new RequestException("UnsupportedAssembler", $"The {architectureName} architecture has no assembler.");
+        }
+        try
+        {
+            return loader.AssembleExecutable(location, assembler, new DefaultPlatform(services, architecture), address);
+        }
+        catch (Exception exception) when (exception is not RequestException)
+        {
+            throw new RequestException("AssemblyFailed", $"Assembling {location.GetFilename()} failed: {exception.Message}");
+        }
+    }
+
+    private static void ApplyProjectEdits(Project project, Loader loader, IReadOnlyList<ProjectInputEdit> edits)
+    {
+        var comparer = PathComparer;
+        foreach (var edit in edits.Where(edit => !edit.Add))
+        {
+            if (edit.Kind != ProjectInputKind.Binary)
+                throw new RequestException("InputChanged", $"Removed input is no longer in the project: {edit.Path}");
+            var program = project.Programs.FirstOrDefault(item => comparer.Equals(item.Location.FilesystemPath, edit.Path))
+                ?? throw new RequestException("InputChanged", $"Removed program is no longer in the project: {edit.Path}");
+            project.Programs.Remove(program);
+        }
+        foreach (var edit in edits.Where(edit => edit.Add))
+        {
+            var location = ImageLocation.FromUri(edit.Path);
+            switch (edit.Kind)
+            {
+            case ProjectInputKind.Binary:
+                if (loader.Load(location) is not Reko.Core.Program added)
+                    throw new RequestException("UnsupportedInput", "Add a recognized binary, not a project or archive.");
+                added.EnvironmentMetadata = project.LoadedMetadata;
+                project.AddProgram(location, added);
+                break;
+            case ProjectInputKind.Metadata:
+                project.MetadataFiles.Add(new MetadataFile { Location = location });
+                break;
+            case ProjectInputKind.Script:
+                var script = loader.LoadScript(location)
+                    ?? throw new RequestException("UnsupportedInput", "No script loader recognizes this file.");
+                project.ScriptFiles.Add(script);
+                break;
+            default: throw new RequestException("InvalidProjectInput", "Unknown project input kind.");
+            }
+        }
+        if (edits.Any(edit => edit.Kind == ProjectInputKind.Metadata))
+        {
+            var platform = project.Programs.FirstOrDefault()?.Platform
+                ?? throw new RequestException("InvalidProject", "A program is required to load metadata.");
+            if (project.Programs.Any(program => program.Platform.Name != platform.Name))
+                throw new RequestException("IncompatibleProgram", "Metadata editing requires a single project platform.");
+            var library = platform.CreateMetadata();
+            foreach (var metadata in project.MetadataFiles)
+                library = loader.LoadMetadata(metadata.Location!, platform, library)
+                    ?? throw new RequestException("UnsupportedInput", $"No metadata loader recognizes {metadata.Location}.");
+            project.LoadedMetadata = library;
+            foreach (var program in project.Programs) program.EnvironmentMetadata = library;
+        }
+    }
+
     private Decompiler EnsureAnalyzed(Session session)
     {
         RequireCompleted(session);
@@ -154,9 +306,12 @@ public sealed partial class SessionManager
         if (session.Analyzed)
             return engine;
         engine.ScanPrograms();
+        ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Scanned);
         engine.AnalyzeDataFlow();
         engine.ReconstructTypes();
         engine.StructureProgram();
+        ApplyAssumptions(session, engine);
+        ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Completed);
         if (session.Listener.HasErrors)
             throw new RequestException("AnalysisFailed", "Rebuilding the saved analysis failed. Cached results remain available.");
         foreach (var info in session.Procedures)
@@ -166,24 +321,53 @@ public sealed partial class SessionManager
             if (!program.Procedures.TryGetValue(address, out var procedure))
                 throw new RequestException("InputChanged", $"Saved procedure {info.Address} is no longer present.");
             procedure.Name = info.Name;
-            program.EnsureUserProcedure(address, info.Name).Name = info.Name;
+            var userProcedure = program.EnsureUserProcedure(address, info.Name);
+            userProcedure.Name = info.Name;
+            if (session.ProcedureSignatures.TryGetValue(info.Id, out var signature))
+                ApplySignature(program, procedure, userProcedure, signature);
         }
         session.Analyzed = true;
         return engine;
     }
 
-    private (ProcedureInfo[], Dictionary<Guid, (OutputInfo Info, string Text)>) CaptureProducts(Session session, Decompiler engine)
+    private Decompiler EnsureScanned(Session session)
+    {
+        RequireScanned(session);
+        var engine = EnsureEngine(session);
+        if (!session.Scanned)
+        {
+            engine.ExtractResources();
+            engine.ScanPrograms();
+            if (session.Listener.HasErrors)
+                throw new RequestException("AnalysisFailed", "Rebuilding the saved scan failed. Cached results remain available.");
+            ApplyAssumptions(session, engine);
+            ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Scanned);
+            session.Scanned = true;
+        }
+        return engine;
+    }
+
+    private static ProcedureInfo[] CaptureProcedures(Session session, Decompiler engine)
     {
         var previousProcedures = session.Procedures.ToDictionary(info => (info.ProgramId, info.Address));
-        var previousOutputs = session.Outputs.Values.ToDictionary(output => (output.Info.ProgramId, output.Info.Name));
-        var procedures = engine.Project.Programs.SelectMany((program, index) =>
+        return engine.Project.Programs.SelectMany((program, index) =>
             program.Procedures.OrderBy(procedure => procedure.Key).Select(procedure =>
             {
                 var programId = session.Info.Programs[index].Id;
                 var address = procedure.Key.ToString();
                 previousProcedures.TryGetValue((programId, address), out var previous);
-                return new ProcedureInfo(previous?.Id ?? Guid.NewGuid(), programId, procedure.Value.Name, address);
+                return new ProcedureInfo(previous?.Id ?? Guid.NewGuid(), programId, procedure.Value.Name, address,
+                    previous?.Signature,
+                    program.SegmentMap.TryFindSegment(procedure.Key, out var segment) ? segment.Name : null,
+                    program.CallGraph.IsRootProcedure(procedure.Value), program.CallGraph.IsLeafProcedure(procedure.Value),
+                    program.User.DebugTraceProcedures.Contains(procedure.Value.Name));
             })).ToArray();
+    }
+
+    private (ProcedureInfo[], Dictionary<Guid, (OutputInfo Info, string Text)>) CaptureProducts(Session session, Decompiler engine)
+    {
+        var procedures = CaptureProcedures(session, engine);
+        var previousOutputs = session.Outputs.Values.ToDictionary(output => (output.Info.ProgramId, output.Info.Name));
         var outputs = new Dictionary<Guid, (OutputInfo, string)>();
         long totalBytes = 0;
         foreach (var (program, index) in engine.Project.Programs.Select((program, index) => (program, index)))
@@ -258,7 +442,9 @@ public sealed partial class SessionManager
         var session = FindSession(request.SessionId);
         lock (gate) CheckRevision(session, request.ExpectedRevision);
         var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
-        return ReadMemory(session, program, ParseAddress(program, request.Address), request.Count);
+        if (request.Offset < 0)
+            throw new RequestException("InvalidRange", "The address offset must be nonnegative.");
+        return ReadMemory(session, program, ParseAddress(program, request.Address) + request.Offset, request.Count);
     });
 
     private static MemoryChunk ReadMemory(Session session, Reko.Core.Program program, Address address, int count)
@@ -276,9 +462,42 @@ public sealed partial class SessionManager
         var length = (int) Math.Min((ulong) count, remaining);
         if (length == 0)
             throw new RequestException("InvalidAddress", "No stored bytes exist at this address.");
-        return new(address.ToString(), memory.Bytes.AsSpan(checked((int) offset), length).ToArray(),
-            (ulong) length < remaining ? (address + length).ToString() : null, session.Info.Revision);
+        var bytes = memory.Bytes.AsSpan(checked((int) offset), length).ToArray();
+        var encoding = program.TextEncoding;
+        var rows = Enumerable.Range(0, (length + 15) / 16).Select(index =>
+        {
+            var row = bytes.AsSpan(index * 16, Math.Min(16, length - index * 16)).ToArray();
+            var rowAddress = address + index * 16;
+            var text = new string(row.Select(value => encoding.GetString([value]) is [var c] && !char.IsControl(c) ? c : '.').ToArray());
+            var kinds = new string(row.Select((_, i) => ItemKind(program, rowAddress + i)).ToArray());
+            return new MemoryRow(rowAddress.ToString(), row, text, kinds,
+                Enumerable.Range(0, row.Length).Select(i => (rowAddress + i).ToString()).ToArray());
+        }).ToArray();
+        var end = address + length;
+        var labels = program.Procedures.Where(item => item.Key >= address && item.Key < end)
+            .Select(item => new MemoryLabel(item.Key.ToString(), item.Value.Name)).ToArray();
+        var previous = segmentOffset == 0 ? null : (address - (long) Math.Min((ulong) count, segmentOffset)).ToString();
+        return new(address.ToString(), bytes,
+            (ulong) length < remaining ? (address + length).ToString() : null, session.Info.Revision, rows, previous, labels);
     }
+
+    public Task<ImportPage> GetImportsAsync(ImportListRequest request) => OnEngine(() =>
+    {
+        ValidateRange(request.Offset, request.Count, 200);
+        var session = FindSession(request.SessionId);
+        lock (gate) CheckRevision(session, request.ExpectedRevision);
+        var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
+        var imports = program.ImportReferences.Values
+            .OrderBy(import => import.ReferenceAddress.ToLinear())
+            .Select(import => new ImportInfo(import.ReferenceAddress.ToString(), import.ModuleName,
+                import is OrdinalImportReference ordinal ? $"#{ordinal.Ordinal}" : import.EntryName))
+            .ToArray();
+        if (request.Offset > imports.Length)
+            throw new RequestException("InvalidRange", "The offset exceeds the import count.");
+        var items = imports.Skip(request.Offset).Take(request.Count).ToArray();
+        var next = request.Offset + items.Length;
+        return new ImportPage(items, imports.Length, next < imports.Length ? next : null, session.Info.Revision);
+    });
 
     public Task<DisassemblyPage> GetDisassemblyAsync(DisassemblyRequest request) => OnEngine(() =>
     {
@@ -287,12 +506,18 @@ public sealed partial class SessionManager
         lock (gate) CheckRevision(session, request.ExpectedRevision);
         var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
         var address = ParseAddress(program, request.Address);
+        var architecture = request.Architecture is null ? program.Architecture
+            : program.Architectures.TryGetValue(request.Architecture, out var alternate) ? alternate
+            : throw new RequestException("UnknownArchitecture", $"The program has no {request.Architecture} architecture.");
         var bytes = ReadMemory(session, program, address, 4096);
-        if (!program.TryCreateImageReader(program.Architecture, address, bytes.Bytes.Length, out var reader))
+        if (!program.TryCreateImageReader(architecture, address, bytes.Bytes.Length, out var reader))
             throw new RequestException("InvalidAddress", "Cannot create an instruction reader at this address.");
-        var instructions = program.Architecture.CreateDisassembler(reader).Take(request.Count + 1).ToArray();
-        var items = instructions.Take(request.Count).Select(instruction => new InstructionInfo(instruction.Address.ToString(),
-            ReadMemory(session, program, instruction.Address, instruction.Length).Bytes, instruction.ToString())).ToArray();
+        var flags = (request.PcRelative ? Reko.Core.Machine.MachineInstructionRendererFlags.ResolvePcRelativeAddress : 0)
+            | (request.Canonical ? Reko.Core.Machine.MachineInstructionRendererFlags.RenderInstructionsCanonically : 0);
+        var options = new Reko.Core.Machine.MachineInstructionRendererOptions(flags: flags, platform: program.Platform);
+        var instructions = architecture.CreateDisassembler(reader).Take(request.Count + 1).ToArray();
+        var items = instructions.Take(request.Count).Select(instruction => RenderInstruction(program, instruction,
+            ReadMemory(session, program, instruction.Address, instruction.Length).Bytes, options)).ToArray();
         var next = instructions.Length > request.Count ? instructions[request.Count].Address.ToString() : null;
         return new DisassemblyPage(items, next, session.Info.Revision);
     });
@@ -361,4 +586,235 @@ public sealed partial class SessionManager
             throw;
         }
     });
+
+    public Task<SessionInfo> EditProcedureSignatureAsync(EditProcedureSignatureRequest request) => OnEngine(() =>
+    {
+        if (string.IsNullOrWhiteSpace(request.Signature) || request.Signature.Length > 4096)
+            throw new RequestException("InvalidSignature", "Provide a nonempty C function declaration of at most 4096 characters.");
+        var session = FindSession(request.SessionId);
+        lock (gate) CheckRevision(session, request.ExpectedRevision);
+        var info = session.Procedures.FirstOrDefault(procedure => procedure.Id == request.ProcedureId)
+            ?? throw new RequestException("UnknownProcedure", "The procedure ID does not belong to this session.");
+        var engine = EnsureAnalyzed(session);
+        var program = FindProgram(session, engine, info.ProgramId);
+        var address = ParseAddress(program, info.Address);
+        var procedure = program.Procedures[address];
+        var user = program.EnsureUserProcedure(address, info.Name);
+        var parsed = new UserSignatureBuilder(program).ParseFunctionDeclaration(request.Signature);
+        if (parsed?.Signature is null)
+            throw new RequestException("InvalidSignature", "The declaration could not be parsed as a C function signature.");
+        var previousSignature = user.CSignature;
+        var previousSerialized = user.Signature;
+        var previousProcedureSignature = procedure.Signature;
+        var previousProcedures = session.Procedures;
+        var previousOutputs = session.Outputs;
+        var hadSavedSignature = session.ProcedureSignatures.TryGetValue(info.Id, out var savedSignature);
+        try
+        {
+            ApplySignature(program, procedure, user, request.Signature);
+            session.ProcedureSignatures[info.Id] = request.Signature;
+            engine.WriteDecompilerProducts();
+            if (session.Listener.HasErrors)
+                throw new RequestException("AnalysisFailed", "Regenerating output after the signature edit failed.");
+            var (procedures, outputs) = CaptureProducts(session, engine);
+            for (var index = 0; index < procedures.Length; ++index)
+                if (procedures[index].Id == info.Id)
+                    procedures[index] = procedures[index] with { Signature = request.Signature };
+            lock (gate)
+            {
+                session.Procedures = procedures;
+                session.Outputs = outputs;
+                Commit(session, "ProcedureSignatureChanged");
+                return session.Info;
+            }
+        }
+        catch
+        {
+            user.CSignature = previousSignature;
+            user.Signature = previousSerialized;
+            procedure.Signature = previousProcedureSignature;
+            if (hadSavedSignature)
+                session.ProcedureSignatures[info.Id] = savedSignature!;
+            else
+                session.ProcedureSignatures.Remove(info.Id);
+            lock (gate) { session.Procedures = previousProcedures; session.Outputs = previousOutputs; }
+            throw;
+        }
+    });
+
+    private static void ApplySignature(Reko.Core.Program program, Procedure procedure, UserProcedure user, string signature)
+    {
+        var parsed = new UserSignatureBuilder(program).ParseFunctionDeclaration(signature);
+        if (parsed?.Signature is null)
+            throw new RequestException("InvalidSignature", "A saved C function signature could not be parsed.");
+        var serialized = parsed.Signature;
+        procedure.Signature = program.CreateProcedureSerializer().Deserialize(serialized, procedure.Frame)
+            ?? throw new RequestException("InvalidSignature", "The declaration did not produce a procedure signature.");
+        user.CSignature = signature;
+        user.Signature = serialized;
+    }
+
+    public Task<SearchPage> SearchMemoryAsync(SearchRequest request) => OnEngine(() =>
+    {
+        ValidateRange(request.Offset, request.Count, 200);
+        if (string.IsNullOrEmpty(request.Query) || request.Query.Length > 256)
+            throw new RequestException("InvalidQuery", "Search text must contain between 1 and 256 characters.");
+        var session = FindSession(request.SessionId);
+        lock (gate) CheckRevision(session, request.ExpectedRevision);
+        var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
+        if (!Enum.IsDefined(request.Mode))
+            throw new RequestException("InvalidQuery", "Unknown search mode.");
+        if (request.Mode == SearchMode.Pattern)
+            return SearchPattern(session, program, request);
+        byte[] pattern;
+        if (request.Query.StartsWith("hex:", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                pattern = Convert.FromHexString(request.Query[4..].Replace(" ", "").Replace("-", ""));
+            }
+            catch (FormatException exception)
+            {
+                throw new RequestException("InvalidQuery", $"Hex searches require pairs of hexadecimal digits: {exception.Message}");
+            }
+        }
+        else
+        {
+            pattern = Encoding.UTF8.GetBytes(request.Query);
+        }
+        if (pattern.Length == 0 || pattern.Length > 256)
+            throw new RequestException("InvalidQuery", "The encoded search pattern must contain between 1 and 256 bytes.");
+        const long maximumScan = 64 * 1024 * 1024;
+        var areas = program.SegmentMap.Segments.Values
+            .Where(segment => segment.MemoryArea is ByteMemoryArea && segment.ContentSize > 0)
+            .Select(segment =>
+            {
+                var memory = (ByteMemoryArea)segment.MemoryArea!;
+                var offset = segment.Address.ToLinear() - memory.BaseAddress.ToLinear();
+                var length = offset >= (ulong)memory.Bytes.Length
+                    ? 0
+                    : (int)Math.Min((ulong)memory.Bytes.Length - offset, (ulong)segment.ContentSize);
+                return (Segment: segment, Memory: memory, Offset: checked((int)offset), Length: length);
+            })
+            .Where(area => area.Length > 0)
+            .ToArray();
+        if (areas.Sum(area => (long)area.Length) > maximumScan)
+            throw new RequestException("SearchLimitExceeded", $"Search is limited to {maximumScan} mapped bytes per request.");
+        var hits = new List<SearchHit>();
+        foreach (var area in areas)
+        {
+            var bytes = area.Memory.Bytes.AsSpan(area.Offset, area.Length);
+            var position = 0;
+            while (position <= bytes.Length - pattern.Length)
+            {
+                var match = bytes[position..].IndexOf(pattern);
+                if (match < 0)
+                    break;
+                position += match;
+                var address = area.Segment.Address + position;
+                hits.Add(new(address.ToString(), Convert.ToHexString(bytes.Slice(position, Math.Min(pattern.Length, 16)))));
+                if (hits.Count > 10000)
+                    throw new RequestException("SearchLimitExceeded", "Search matched more than 10000 locations.");
+                ++position;
+            }
+        }
+        var items = hits.Skip(request.Offset).Take(request.Count).ToArray();
+        var next = request.Offset + items.Length;
+        return new SearchPage(items, hits.Count, next < hits.Count ? next : null, session.Info.Revision);
+    });
+
+    public Task<CallGraphPage> GetCallGraphAsync(CallGraphRequest request) => OnEngine(() =>
+    {
+        ValidateRange(request.Offset, request.Count, 200);
+        var session = FindSession(request.SessionId);
+        lock (gate) CheckRevision(session, request.ExpectedRevision);
+        var engine = EnsureAnalyzed(session);
+        var program = FindProgram(session, engine, request.ProgramId);
+        var byAddress = session.Procedures.Where(item => item.ProgramId == request.ProgramId)
+            .ToDictionary(item => item.Address, item => item);
+        var nodes = program.CallGraph.Procedures.Nodes
+            .Select(procedure => byAddress.TryGetValue(procedure.EntryAddress.ToString(), out var info)
+                ? new CallGraphNode(info.Id, info.Name, info.Address)
+                : null)
+            .Where(item => item is not null)
+            .Cast<CallGraphNode>()
+            .OrderBy(item => item.Address, StringComparer.Ordinal)
+            .ToArray();
+        var items = nodes.Skip(request.Offset).Take(request.Count).ToArray();
+        var graphProcedures = program.CallGraph.Procedures.Nodes.ToDictionary(item => item.EntryAddress.ToString());
+        var pageEdges = new HashSet<CallGraphEdge>();
+        foreach (var item in items)
+        {
+            if (!graphProcedures.TryGetValue(item.Address, out var procedure))
+                continue;
+            foreach (var callee in program.CallGraph.Callees(procedure))
+                if (byAddress.TryGetValue(callee.EntryAddress.ToString(), out var target))
+                    pageEdges.Add(new(item.ProcedureId, target.Id));
+            foreach (var caller in program.CallGraph.CallerProcedures(procedure))
+                if (byAddress.TryGetValue(caller.EntryAddress.ToString(), out var source))
+                    pageEdges.Add(new(source.Id, item.ProcedureId));
+        }
+        var next = request.Offset + items.Length;
+        return new CallGraphPage(items, pageEdges.OrderBy(item => item.CallerId).ThenBy(item => item.CalleeId).ToArray(),
+            nodes.Length, next < nodes.Length ? next : null, session.Info.Revision);
+    });
+
+    public Task<ResourcePage> ListResourcesAsync(ResourceListRequest request) => OnEngine(() =>
+    {
+        ValidateRange(request.Offset, request.Count, 200);
+        var session = FindSession(request.SessionId);
+        lock (gate) CheckRevision(session, request.ExpectedRevision);
+        var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
+        var resources = FlattenResources(request.ProgramId, program.Resources).Select(item => item.Info).ToArray();
+        if (request.Offset > resources.Length)
+            throw new RequestException("InvalidRange", "The offset exceeds the resource count.");
+        var items = resources.Skip(request.Offset).Take(request.Count).ToArray();
+        var next = request.Offset + items.Length;
+        return new ResourcePage(items, resources.Length, next < resources.Length ? next : null, session.Info.Revision);
+    });
+
+    public Task<ResourceChunk> ReadResourceAsync(ResourceRequest request) => OnEngine(() =>
+    {
+        ValidateRange(request.Offset, request.Count, WireProtocol.MaximumChunkLength);
+        var session = FindSession(request.SessionId);
+        lock (gate) CheckRevision(session, request.ExpectedRevision);
+        var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
+        var resource = FlattenResources(request.ProgramId, program.Resources)
+            .FirstOrDefault(item => item.Info.Id == request.ResourceId);
+        if (resource.Info is null)
+            throw new RequestException("UnknownResource", "The resource ID does not belong to this program.");
+        var bytes = resource.Bytes ?? throw new RequestException("ResourceUnavailable", "The resource has no byte content.");
+        if (request.Offset > bytes.Length)
+            throw new RequestException("InvalidRange", "The offset exceeds the resource length.");
+        var length = Math.Min(request.Count, bytes.Length - request.Offset);
+        var next = request.Offset + length;
+        return new ResourceChunk(request.ResourceId, bytes.AsSpan(request.Offset, length).ToArray(),
+            request.Offset, next < bytes.Length ? next : null, session.Info.Revision);
+    });
+
+    private static List<(ResourceInfo Info, byte[]? Bytes)> FlattenResources(
+        Guid programId,
+        IEnumerable<ProgramResource> resources)
+    {
+        var result = new List<(ResourceInfo, byte[]?)>();
+        void Visit(ProgramResource resource, string path)
+        {
+            var itemPath = string.IsNullOrEmpty(path) ? resource.Name ?? "(unnamed)" : $"{path}/{resource.Name ?? "(unnamed)"}";
+            if (resource is ProgramResourceGroup group)
+            {
+                foreach (var child in group.Resources)
+                    Visit(child, itemPath);
+                return;
+            }
+            if (resource is not ProgramResourceInstance instance)
+                return;
+            var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"{programId:N}:{itemPath}:{instance.Type}:{instance.FileExtension}"));
+            var id = new Guid(digest.AsSpan(0, 16));
+            result.Add((new ResourceInfo(id, programId, instance.Name ?? "(unnamed)", itemPath,
+                instance.Type, instance.FileExtension, instance.Bytes?.Length ?? 0), instance.Bytes));
+        }
+        foreach (var resource in resources)
+            Visit(resource, "");
+        return result;
+    }
 }

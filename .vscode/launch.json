@@ -22,6 +22,40 @@
             "type": "coreclr",
             "request": "attach",
             "processId": "${command:pickProcess}"
+        },
+        {
+            "name": "Modern host (GUI only)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build Modern frontends",
+            "program": "${workspaceFolder}/src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll",
+            "args": [
+                "--engine-directory",
+                "${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0",
+                "--frontend",
+                "avalonia"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
+        },
+        {
+            "name": "Modern host (MCP + GUI)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build Modern frontends",
+            "program": "${workspaceFolder}/src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll",
+            "args": [
+                "--engine-directory",
+                "${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0",
+                "--frontend",
+                "mcp",
+                "--frontend",
+                "avalonia"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "stopAtEntry": false
         }
     ]
 }

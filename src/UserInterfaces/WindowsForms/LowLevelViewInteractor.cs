@@ -34,7 +34,7 @@ using Reko.Gui.Services;
 using Reko.Gui.TextViewing;
 using Reko.Gui.ViewModels;
 using Reko.Gui.ViewModels.Documents;
-using Reko.Gui.Visualizers;
+using Reko.Core.Visualizers;
 using Reko.Services;
 using Reko.UserInterfaces.WindowsForms.Controls;
 using System;
