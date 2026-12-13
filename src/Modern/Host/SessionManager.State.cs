@@ -150,6 +150,7 @@ public sealed partial class SessionManager
                     Stage = interrupted ? "Interrupted" : info.Stage,
                     Error = interrupted ? "The host stopped before this job completed. Open the input again to retry." : info.Error,
                     RestoredDiagnostics = info.Diagnostics.ToArray(),
+                    RestoredOutput = info.ConsoleOutput,
                     RestoredOmitted = info.OmittedDiagnostics
                 };
                 session.Job = job;

@@ -50,7 +50,7 @@ public sealed partial class MainViewModel
         session = await client.RestartAsync(new(session.Id, session.Revision), token);
         foreach (var document in factory.OpenDocuments.Where(document => document.SessionId == session.Id).ToArray())
             factory.CloseDockable(document);
-        Diagnostics.Clear();
+        ClearDiagnostics();
         await ApplyStateAsync(await client.GetStateAsync(token));
         ReplaceSelected(session);
         await LoadResultsAsync(session);

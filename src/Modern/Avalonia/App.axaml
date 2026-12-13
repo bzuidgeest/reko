@@ -333,9 +333,23 @@
       </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:DiagnosticsTool}" x:DataType="vm:DiagnosticsTool">
-      <Grid RowDefinitions="*,Auto">
-        <ListBox Classes="workspace" ItemsSource="{Binding Workspace.Diagnostics}" SelectedItem="{Binding Workspace.SelectedDiagnostic}" Margin="8"
+      <Grid RowDefinitions="Auto,*">
+        <WrapPanel Orientation="Horizontal" Margin="6,3">
+          <Button Classes="compact" Content="Filter…" Command="{Binding Workspace.FilterDiagnosticsCommand}" />
+          <Button Classes="compact" Content="Navigate" Command="{Binding Workspace.NavigateDiagnosticCommand}" />
+          <Button Classes="compact" Content="Stack trace…" Command="{Binding Workspace.DiagnosticStackCommand}" />
+          <Button Classes="compact" Content="Copy" Command="{Binding Workspace.CopyDiagnosticsCommand}" />
+          <Button Classes="compact" Content="Select all" Command="{Binding Workspace.SelectDiagnosticsCommand}" />
+          <TextBlock Text="{Binding Workspace.DiagnosticCount}" Margin="8,0" VerticalAlignment="Center" />
+        </WrapPanel>
+        <ListBox Grid.Row="1" Classes="workspace" SelectionMode="Multiple" SelectedItems="{Binding Workspace.SelectedDiagnosticItems}"
+                 ItemsSource="{Binding Workspace.Diagnostics}" SelectedItem="{Binding Workspace.SelectedDiagnostic}" Margin="8"
                  AutomationProperties.Name="Analysis diagnostics" DoubleTapped="OpenItemDoubleTapped">
+          <ListBox.KeyBindings>
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.DiagnosticOpen}}" Command="{Binding Workspace.NavigateDiagnosticCommand}" />
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.DiagnosticCopy}}" Command="{Binding Workspace.CopyDiagnosticsCommand}" />
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.DiagnosticSelect}}" Command="{Binding Workspace.SelectDiagnosticsCommand}" />
+          </ListBox.KeyBindings>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="protocol:DiagnosticInfo">
               <Grid ColumnDefinitions="80,150,*" Margin="2,3">
@@ -346,15 +360,17 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <Button Grid.Row="1" Content="Navigate to diagnostic location"
-                Command="{Binding Workspace.NavigateDiagnosticCommand}" Margin="8" />
       </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:OutputTool}" x:DataType="vm:OutputTool">
-      <TextBox Classes="code" Text="{Binding Workspace.Activity}" IsReadOnly="True"
+      <Grid RowDefinitions="Auto,*">
+        <ComboBox ItemsSource="{Binding Workspace.ConsoleSources}" SelectedItem="{Binding Workspace.ConsoleSource}"
+                  AutomationProperties.Name="Output source" Margin="6,3" MinWidth="180" />
+        <TextBox Grid.Row="1" Classes="code" Text="{Binding Workspace.ConsoleText, Mode=OneWay}" IsReadOnly="True"
                AcceptsReturn="True" TextWrapping="NoWrap"
                ScrollViewer.HorizontalScrollBarVisibility="Auto"
                ScrollViewer.VerticalScrollBarVisibility="Auto" />
+      </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:MemoryDocument}" x:DataType="vm:MemoryDocument">
       <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
@@ -563,7 +579,7 @@
           <TextBlock Text="{Binding Path}" VerticalAlignment="Center" Opacity="0.6" TextTrimming="CharacterEllipsis" />
         </StackPanel>
         <TextBox Grid.Row="1" Classes="code" Text="{Binding Text, Mode=TwoWay}" IsReadOnly="{Binding !IsEditable}"
-                 AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" AutomationProperties.Name="Project file text"
+                 AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" AutomationProperties.Name="Project file text" CaretIndex="{Binding CaretIndex, Mode=TwoWay}"
                  ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto">
           <TextBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.FileSave}}" Command="{Binding SaveCommand}" /></TextBox.KeyBindings>
         </TextBox>

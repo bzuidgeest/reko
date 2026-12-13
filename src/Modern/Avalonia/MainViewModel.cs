@@ -103,7 +103,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         LoadResourcesCommand = Command(LoadResourcesAsync, () => SelectedProgram is not null);
         MoreResourcesCommand = Command(MoreResourcesAsync, () => resourceOffset is not null);
         OpenResourceCommand = Command(OpenResourceAsync, () => SelectedResource is not null);
-        NavigateDiagnosticCommand = Command(NavigateDiagnosticAsync, () => SelectedDiagnostic?.Location is not null);
+        diagnosticFilter = preferences?.Data.DiagnosticFilter ?? new();
+        NavigateDiagnosticCommand = Command(NavigateDiagnosticAsync, () => SelectedDiagnostic?.Target is
+            { Path: not null } or { Address: not null, ProgramId: not null });
+        FilterDiagnosticsCommand = Command(FilterDiagnosticsAsync, () => true);
+        DiagnosticStackCommand = Command(OpenDiagnosticStackAsync, () => SelectedDiagnostic?.Target?.Frames is { Count: > 0 });
+        CopyDiagnosticsCommand = Command(CopyDiagnosticsAsync, () => SelectedDiagnostic is not null);
+        SelectDiagnosticsCommand = new RelayCommand(() =>
+        {
+            SelectedDiagnosticItems.Clear();
+            foreach (var diagnostic in Diagnostics) SelectedDiagnosticItems.Add(diagnostic);
+        });
         OpenProjectNodeCommand = Command(OpenProjectNodeAsync, () => SelectedProjectNode is not null);
         ProjectPropertiesCommand = Command(ShowProjectPropertiesAsync, () => SelectedProjectNode is not null);
         AddBinaryCommand = Command(() => AddProjectInputAsync(ProjectInputKind.Binary), CanEditProjectInputs);
@@ -312,6 +322,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var command in new[] { EditSignatureCommand, SetAnalysisOptionsCommand, SearchMemoryCommand,
             MoreSearchResultsCommand, LoadCallGraphCommand, MoreCallGraphCommand, OpenCallGraphProcedureCommand,
             LoadResourcesCommand, MoreResourcesCommand, OpenResourceCommand, NavigateDiagnosticCommand,
+            FilterDiagnosticsCommand, DiagnosticStackCommand, CopyDiagnosticsCommand,
             OpenSearchResultCommand, NextSearchResultCommand, PreviousSearchResultCommand })
             command?.NotifyCanExecuteChanged();
         OpenProjectNodeCommand?.NotifyCanExecuteChanged();
@@ -346,6 +357,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => selectedSession;
         set
         {
+            var previousSessionId = selectedSession?.Id;
             if (!SetProperty(ref selectedSession, value))
                 return;
             procedureFilterDelay?.Cancel();
@@ -360,7 +372,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             FilteredProcedures.Clear();
             ProcedureSummary = "No procedures loaded.";
             Outputs.Clear();
-            Diagnostics.Clear();
+            if (value is null || value.Id != previousSessionId) ClearDiagnostics();
             MemoryRegions.Clear();
             SearchHits.Clear();
             CallGraphNodes.Clear();
@@ -613,7 +625,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
             ShowDiagnostics(job);
             if (job.State == JobState.Failed)
+            {
+                ReplaceSelected(await client.GetSessionAsync(session.Id, token));
                 throw new InvalidOperationException(job.Error ?? "Analysis failed.");
+            }
             if (job.State == JobState.Cancelled) { Status = "Cancelled"; return; }
             session = await client.GetSessionAsync(session.Id, token);
             ReplaceSelected(session);
@@ -643,24 +658,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SelectedProcedure = procedure;
     }
 
-    private void ShowDiagnostics(JobInfo job)
-    {
-        Diagnostics.Clear();
-        foreach (var diagnostic in job.Diagnostics) Diagnostics.Add(diagnostic);
-        if (job.OmittedDiagnostics > 0)
-            Diagnostics.Add(new("warning", $"{job.OmittedDiagnostics} additional diagnostics omitted.", null));
-    }
-
     private async Task LoadResultsAsync(SessionInfo session)
     {
         if (SelectedSession?.Id != session.Id) return;
-        Diagnostics.Clear();
         if (session.JobId is not { } jobId)
         {
+            var report = await client.GetDiagnosticsAsync(new(session.Id), token);
+            if (SelectedSession?.Id != session.Id) return;
+            ShowDiagnostics(report);
             if (SelectedProgram is { } loaded) await LoadProjectProgramAsync(session, loaded);
             return;
         }
         var job = await client.GetJobAsync(jobId, token);
+        if (SelectedSession?.Id != session.Id) return;
         ShowDiagnostics(job);
         if (job.State != JobState.Completed && session.AnalysisStage < AnalysisStage.Scanned) return;
         proceduresReady = true;
@@ -1046,7 +1056,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task ShowProjectPropertiesAsync()
     {
         var node = SelectedProjectNode ?? throw new InvalidOperationException("Select a project item.");
-        if (node.Kind is "Program" or "Platform" && dialogs is not null)
+        if (node.Kind is "Program" or "Architecture" or "Platform" && dialogs is not null)
         {
             await EditProgramPropertiesAsync();
             return;
@@ -1413,16 +1423,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             $"{offset + index * 16:X8}  {string.Join(" ", row.Select(value => value.ToString("X2"))),-47}  " +
             new string(row.Select(value => value is >= 0x20 and < 0x7F ? (char) value : '.').ToArray())));
 
-    private async Task NavigateDiagnosticAsync()
-    {
-        var diagnostic = SelectedDiagnostic ?? throw new InvalidOperationException("Select a diagnostic.");
-        var session = SelectedSession ?? throw new InvalidOperationException("Select a session.");
-        var program = SelectedProgram ?? throw new InvalidOperationException("Select a program.");
-        var location = diagnostic.Location ?? throw new InvalidOperationException("The selected diagnostic has no location.");
-        Address = location;
-        await LoadDisassemblyAsync(session, program, location);
-    }
-
     private void ClearProgramViews(bool keepHierarchy = false)
     {
         if (!keepHierarchy) ResetHierarchy();
@@ -1477,8 +1477,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void Report(Exception exception)
     {
         Status = exception.Message;
-        while (Diagnostics.Count >= 256) Diagnostics.RemoveAt(0);
-        Diagnostics.Add(new("error", exception.Message, null));
+        while (allDiagnostics.Count >= 256) allDiagnostics.RemoveAt(0);
+        allDiagnostics.Add(new("error", exception.Message, null));
+        ApplyDiagnosticFilter();
         AppendActivity($"Error: {exception.Message}");
         Console.Error.WriteLine(exception);
     }
@@ -1487,6 +1488,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var text = $"{Activity}{DateTime.Now:T} {message}{Environment.NewLine}";
         Activity = text.Length > 65536 ? text[^65536..] : text;
+        OnPropertyChanged(nameof(ConsoleText));
     }
 
     private void ResetLayout()

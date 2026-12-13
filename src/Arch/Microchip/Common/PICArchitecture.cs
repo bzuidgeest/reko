@@ -260,7 +260,10 @@ namespace Reko.Arch.MicrochipPIC.Common
                 switch (model)
                 {
                     case string spicname:
-                        PeekOption(options, opt_execmode, out PICExecMode eExecMode, PICExecMode.Traditional);
+                        // Project files and remote clients supply the saved enum name as text.
+                        if (!options.TryGetValue(opt_execmode, out var mode) ||
+                            !Enum.TryParse(mode?.ToString(), true, out PICExecMode eExecMode))
+                            eExecMode = PICExecMode.Traditional;
                         PeekOption(options, opt_loadertype, out string loaderType, "raw");
                         Options = new PICArchitectureOptions(spicname, eExecMode, loaderType);
                         break;

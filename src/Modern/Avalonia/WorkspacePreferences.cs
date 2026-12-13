@@ -66,6 +66,12 @@ public sealed class WorkspacePreferences
         Save();
     }
 
+    public void UpdateDiagnosticFilter(DiagnosticFilter filter)
+    {
+        Data = Data with { DiagnosticFilter = filter };
+        Save();
+    }
+
     private void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
@@ -84,6 +90,7 @@ public sealed class WorkspacePreferences
 
 public sealed record PreferencesData
 {
+    public DiagnosticFilter DiagnosticFilter { get; init; } = new();
     public Dictionary<string, PaneStyle> Styles { get; init; } = [];
     public Dictionary<string, string> Shortcuts { get; init; } = [];
     public string Theme { get; init; } = "Dark";

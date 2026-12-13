@@ -54,7 +54,9 @@ public sealed partial class SessionManager : IAsyncDisposable
     private sealed record ProcedureUserEdit(string Name, string? Signature, bool Decompile, bool Allocator, bool Terminates,
         bool IsAlloca, string? VarargsParser);
     private sealed record ProgramPropertyEdit(string Platform, string? OutputFilePolicy, string[] Heuristics,
-        bool OnLoadScriptEnabled, string? OnLoadScript);
+        bool OnLoadScriptEnabled, string? OnLoadScript,
+        IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null,
+        AssemblyOutputOptions? AssemblyOutput = null);
 
     private sealed class Job(Guid id, Session session, AnalysisStage target = AnalysisStage.Completed)
     {
@@ -67,6 +69,7 @@ public sealed partial class SessionManager : IAsyncDisposable
         public string? Error;
         public DiagnosticInfo[] RestoredDiagnostics = [];
         public int RestoredOmitted;
+        public IReadOnlyDictionary<string, string>? RestoredOutput;
         public JobInfo? FrozenSnapshot;
     }
 
@@ -202,6 +205,18 @@ public sealed partial class SessionManager : IAsyncDisposable
     }
 
     public JobInfo GetJob(Guid id) => Snapshot(FindJob(id));
+    public DiagnosticReport GetDiagnostics(DiagnosticsRequest request)
+    {
+        var session = FindSession(request.SessionId);
+        lock (gate)
+        {
+            var report = session.Job is { } job
+                ? Snapshot(job).Report()
+                : session.Listener.Snapshot(session.Procedures);
+            return request.Filter is { } filter ? report with { Items = report.Items.Where(filter.Matches).ToArray() } : report;
+        }
+    }
+
     public SessionInfo SetAnalysisOptions(SetAnalysisOptionsRequest request)
     {
         if (request.Options is null)
@@ -444,10 +459,16 @@ public sealed partial class SessionManager : IAsyncDisposable
         {
             if (job.FrozenSnapshot is { } frozen)
                 return frozen;
-            var diagnostics = job.Session.Listener.Snapshot();
+            var diagnostics = job.Session.Listener.Snapshot(job.Session.Procedures);
+            var output = job.RestoredOutput?.ToDictionary() ?? new Dictionary<string, string>();
+            foreach (var (source, text) in diagnostics.ConsoleOutput)
+            {
+                var merged = output.GetValueOrDefault(source) + text;
+                output[source] = merged.Length > 65536 ? merged[^65536..] : merged;
+            }
             var items = job.RestoredDiagnostics.Concat(diagnostics.Items).ToArray();
             return new(job.Id, job.Session.Info.Id, job.State, job.Stage, job.Error,
-                items.Take(256).ToArray(), job.RestoredOmitted + diagnostics.Omitted + Math.Max(0, items.Length - 256));
+                items.Take(256).ToArray(), job.RestoredOmitted + diagnostics.Omitted + Math.Max(0, items.Length - 256), output);
         }
     }
     private void Enqueue(Action action)
@@ -486,31 +507,11 @@ public sealed partial class SessionManager : IAsyncDisposable
     }
     private sealed class DiagnosticWriter(EngineListener listener, string source) : TextWriter
     {
-        private readonly StringBuilder line = new();
         public override Encoding Encoding => Encoding.UTF8;
-        public override void Write(char value)
+        public override void Write(char value) => listener.WriteOutput(source, value.ToString());
+        public override void Write(string? value)
         {
-            if (value == '\n')
-                Flush();
-            else if (value != '\r')
-            {
-                line.Append(value);
-                if (line.Length >= 2048)
-                    Flush();
-            }
-        }
-        public override void Flush()
-        {
-            if (line.Length == 0)
-                return;
-            listener.Info($"{source}: {line}");
-            line.Clear();
-        }
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-                Flush();
-            base.Dispose(disposing);
+            if (value is not null) listener.WriteOutput(source, value);
         }
     }
 }

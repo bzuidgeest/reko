@@ -19,7 +19,13 @@ public sealed record RpcResponse(int Version, Guid RequestId, JsonElement? Resul
 public sealed record RpcError(string Code, string Message);
 
 public sealed record HostInfo(int ProtocolVersion, string EngineDirectory, Guid InstanceId, string? EngineVersion = null);
-public sealed record RawImageOptions(string Architecture, string Platform, string LoadAddress, string EntryPoint);
+public sealed record OptionChoice(string Value, string Label, string? Description = null);
+public sealed record AnalysisSetting(string Name, string Label, IReadOnlyList<OptionChoice> Choices,
+    string? Description = null, bool Required = false);
+public sealed record ProcessorModel(string Name, IReadOnlyDictionary<string, string> Values);
+public sealed record ProcessorSettings(IReadOnlyList<AnalysisSetting> Options, IReadOnlyList<ProcessorModel> Models);
+public sealed record RawImageOptions(string Architecture, string Platform, string LoadAddress, string EntryPoint,
+    IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null);
 public sealed record OpenBinaryRequest(string Path, RawImageOptions? Raw = null, string? AssemblerArchitecture = null,
     string? AssemblerLoadAddress = null, string[]? Fragments = null);
 public sealed record OpenResult(SessionInfo? Session, ArchiveItem[]? Entries);
@@ -39,15 +45,22 @@ public sealed record NewScriptRequest(Guid SessionId, string Path, long Expected
 public sealed record ProjectFileRequest(Guid SessionId, string Path);
 public sealed record ProjectFileText(string Path, string Text, long Revision);
 public sealed record WriteScriptRequest(Guid SessionId, string Path, string Text, long ExpectedRevision);
+public sealed record AssemblyOutputOptions(bool ShowAddresses, bool ShowBytes, bool RenderCanonically);
 public sealed record ProgramPropertiesRequest(Guid SessionId, Guid ProgramId);
 public sealed record HeuristicInfo(string Id, string Title, string Description, bool Analysis);
 public sealed record ProgramProperties(Guid ProgramId, string Name, string Path, string Architecture, string ArchitectureDescription,
     string Platform, string PlatformDescription, string? OutputFilePolicy, IReadOnlyList<string> Heuristics,
     bool OnLoadScriptEnabled, string? OnLoadScript, IReadOnlyList<string> AvailablePlatforms,
     IReadOnlyList<HeuristicInfo> AvailableHeuristics, long Revision, string? TextEncoding = null,
-    IReadOnlyList<string>? Architectures = null);
+    IReadOnlyList<string>? Architectures = null,
+    ProcessorSettings? ProcessorSettings = null,
+    IReadOnlyDictionary<string, AnalysisSetting[]>? PlatformSettings = null,
+    IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null,
+    AssemblyOutputOptions? AssemblyOutput = null);
 public sealed record SetProgramPropertiesRequest(Guid SessionId, Guid ProgramId, string Platform, string? OutputFilePolicy,
-    IReadOnlyList<string> Heuristics, bool OnLoadScriptEnabled, string? OnLoadScript, long ExpectedRevision);
+    IReadOnlyList<string> Heuristics, bool OnLoadScriptEnabled, string? OnLoadScript, long ExpectedRevision,
+    IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null,
+    AssemblyOutputOptions? AssemblyOutput = null);
 public sealed record RegisterValue(string Register, string Value);
 public sealed record RegisterValuesRequest(Guid SessionId, Guid ProcedureId);
 public sealed record RegisterValues(Guid ProcedureId, IReadOnlyList<RegisterValue> Values, IReadOnlyList<string> Registers, long Revision);
@@ -100,7 +113,25 @@ public sealed record MarkProcedureRequest(Guid SessionId, Guid ProgramId, string
 public sealed record ProcedurePage(IReadOnlyList<ProcedureInfo> Items, int Total, int? NextOffset, long Revision = 0);
 public sealed record OutputInfo(Guid Id, string Name, int Length, Guid ProgramId);
 public sealed record OutputChunk(Guid OutputId, string Text, int Offset, int? NextOffset, long Revision = 0);
-public sealed record DiagnosticInfo(string Severity, string Message, string? Location);
+public enum DiagnosticKind { Address, Procedure, Block, Statement, JumpTable, File }
+public sealed record DiagnosticFrame(string FileName, int LineNumber, string MethodName, string? ProjectPath = null);
+public sealed record DiagnosticTarget(DiagnosticKind Kind, Guid? ProgramId = null, string? Address = null,
+    string? ProcedureAddress = null, Guid? ProcedureId = null, string? BlockId = null,
+    string? Path = null, int? LineNumber = null, IReadOnlyList<DiagnosticFrame>? Frames = null,
+    string? Architecture = null, string? Vector = null, int? Stride = null);
+public sealed record DiagnosticInfo(string Severity, string Message, string? Location, DiagnosticTarget? Target = null);
+public sealed record DiagnosticFilter(bool Errors = true, bool Warnings = true, bool Information = true)
+{
+    public bool Matches(DiagnosticInfo item) => item.Severity switch
+    {
+        "error" => Errors,
+        "warning" => Warnings,
+        _ => Information
+    };
+}
+public sealed record DiagnosticsRequest(Guid SessionId, DiagnosticFilter? Filter = null);
+public sealed record DiagnosticReport(IReadOnlyList<DiagnosticInfo> Items, int Omitted,
+    IReadOnlyDictionary<string, string> ConsoleOutput);
 
 public enum JobState { Queued, Running, Completed, Failed, Cancelled }
 
@@ -111,7 +142,11 @@ public sealed record JobInfo(
     string Stage,
     string? Error,
     IReadOnlyList<DiagnosticInfo> Diagnostics,
-    int OmittedDiagnostics);
+    int OmittedDiagnostics,
+    IReadOnlyDictionary<string, string>? ConsoleOutput = null)
+{
+    public DiagnosticReport Report() => new(Diagnostics, OmittedDiagnostics, ConsoleOutput ?? new Dictionary<string, string>());
+}
 
 public sealed record JobStatus(Guid Id, JobState State, string Stage, string? Error);
 public sealed record SessionSnapshot(SessionInfo Session, JobStatus? Job, int ProcedureCount, IReadOnlyList<OutputInfo> Outputs);
@@ -209,7 +244,9 @@ public sealed record InstructionPart(string Text, string Kind, string? Target = 
 public sealed record InstructionInfo(string Address, byte[] Bytes, string Text, IReadOnlyList<InstructionPart>? Parts = null,
     string? Label = null, bool IsCall = false);
 public sealed record DisassemblyPage(IReadOnlyList<InstructionInfo> Items, string? NextAddress, long Revision);
-public sealed record FormatCatalog(IReadOnlyList<string> Architectures, IReadOnlyList<string> Platforms);
+public sealed record FormatCatalog(IReadOnlyList<string> Architectures, IReadOnlyList<string> Platforms,
+    IReadOnlyDictionary<string, ProcessorSettings>? ProcessorSettings = null,
+    IReadOnlyDictionary<string, AnalysisSetting[]>? PlatformSettings = null);
 public sealed record AssemblerCatalog(IReadOnlyList<string> Architectures);
 
 // Styled code shared by all frontends. Style is null (plain), "keyword", "type", "comment", "label", "link", "mnemonic",

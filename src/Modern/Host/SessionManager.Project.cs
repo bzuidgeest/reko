@@ -438,13 +438,23 @@ public sealed partial class SessionManager
         var platforms = configuration.GetEnvironments().Select(item => item.Name).OfType<string>()
             .Append(program.Platform.Name).Distinct().Order(StringComparer.Ordinal).ToArray();
         var script = program.User.OnLoadedScript;
+        var processor = DescribeProcessor(configuration.GetArchitectures().FirstOrDefault(a => a.Name == program.Architecture.Name));
+        var platformSettings = DescribePlatforms(configuration);
+        var edit = session.ProgramPropertyEdits.GetValueOrDefault(request.ProgramId);
+        var raw = session.Info.Programs[0].Id == request.ProgramId ? session.Request.Raw : null;
+        var processorOptions = ReadOptions(processor.Options, processor.Options.Count == 0 ? null : program.Architecture.SaveUserOptions(),
+            edit?.ProcessorOptions ?? raw?.ProcessorOptions);
+        var platformOptions = ReadOptions(platformSettings.GetValueOrDefault(program.Platform.Name) ?? [],
+            program.Platform.SaveUserOptions(), edit?.PlatformOptions ?? (raw?.Platform == program.Platform.Name ? raw.PlatformOptions : null));
         lock (gate)
             return new ProgramProperties(request.ProgramId, program.Name, program.Location.FilesystemPath,
                 program.Architecture.Name, program.Architecture.Description ?? program.Architecture.Name,
                 program.Platform.Name, program.Platform.Description ?? program.Platform.Name, program.User.OutputFilePolicy,
                 program.User.Heuristics.Order(StringComparer.Ordinal).ToArray(), script?.Enabled ?? false, script?.Script,
                 platforms, KnownHeuristics, session.Info.Revision, program.TextEncoding.WebName,
-                program.Architectures.Keys.Order(StringComparer.Ordinal).ToArray());
+                program.Architectures.Keys.Order(StringComparer.Ordinal).ToArray(), processor, platformSettings,
+                processorOptions, platformOptions, new(program.User.ShowAddressesInDisassembly,
+                    program.User.ShowBytesInDisassembly, program.User.RenderInstructionsCanonically));
     });
 
     public Task<SessionInfo> SetProgramPropertiesAsync(SetProgramPropertiesRequest request) => OnEngine(() =>
@@ -464,8 +474,16 @@ public sealed partial class SessionManager
             if (request.Platform != program.Platform.Name
                 && !session.Services!.RequireService<IConfigurationService>().GetEnvironments().Any(item => item.Name == request.Platform))
                 throw new RequestException("UnknownPlatform", $"Unknown platform: {request.Platform}.");
+            var configuration = session.Services!.RequireService<IConfigurationService>();
+            var processor = DescribeProcessor(configuration.GetArchitectures().FirstOrDefault(a => a.Name == program.Architecture.Name));
+            var platform = DescribePlatforms(configuration).GetValueOrDefault(request.Platform) ?? [];
+            var previous = session.ProgramPropertyEdits.GetValueOrDefault(request.ProgramId);
+            var processorOptions = ValidateOptions(processor.Options, request.ProcessorOptions) ?? previous?.ProcessorOptions;
+            var platformOptions = ValidateOptions(platform, request.PlatformOptions)
+                ?? (previous?.Platform == request.Platform ? previous.PlatformOptions : null);
             var edit = new ProgramPropertyEdit(request.Platform, request.OutputFilePolicy,
-                request.Heuristics.Distinct().Order(StringComparer.Ordinal).ToArray(), request.OnLoadScriptEnabled, request.OnLoadScript);
+                request.Heuristics.Distinct().Order(StringComparer.Ordinal).ToArray(), request.OnLoadScriptEnabled, request.OnLoadScript,
+                processorOptions, platformOptions, request.AssemblyOutput ?? previous?.AssemblyOutput);
             return Rebuild(session, "ProgramPropertiesChanged", candidate => candidate.ProgramPropertyEdits[request.ProgramId] = edit);
         }
     });
@@ -473,6 +491,8 @@ public sealed partial class SessionManager
     private static void ApplyProgramProperties(IServiceProvider services, Loader loader, Project project,
         Reko.Core.Program program, ProgramPropertyEdit edit)
     {
+        if (edit.ProcessorOptions is { Count: > 0 })
+            program.Architecture.LoadUserOptions(EngineOptions(edit.ProcessorOptions, program.Architecture.SaveUserOptions()));
         if (edit.Platform != program.Platform.Name)
         {
             var definition = services.RequireService<IConfigurationService>().GetEnvironments()
@@ -485,6 +505,14 @@ public sealed partial class SessionManager
                     ?? throw new RequestException("UnsupportedInput", $"No metadata loader recognizes {metadata}.");
             program.Platform = platform;
             program.EnvironmentMetadata = library;
+        }
+        if (edit.PlatformOptions is { Count: > 0 })
+            program.Platform.LoadUserOptions(EngineOptions(edit.PlatformOptions, program.Platform.SaveUserOptions()));
+        if (edit.AssemblyOutput is { } output)
+        {
+            program.User.ShowAddressesInDisassembly = output.ShowAddresses;
+            program.User.ShowBytesInDisassembly = output.ShowBytes;
+            program.User.RenderInstructionsCanonically = output.RenderCanonically;
         }
         program.User.Environment = edit.Platform;
         program.User.OutputFilePolicy = edit.OutputFilePolicy;

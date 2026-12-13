@@ -180,6 +180,7 @@ public sealed class RpcServer
                 "codeView.locate" => await sessions.LocateInCodeViewAsync(Read<CodeViewLocateRequest>(request)).WaitAsync(cancellation),
                 "codeView.sync" => await sessions.SyncCodeViewAsync(Read<CodeViewSyncRequest>(request)).WaitAsync(cancellation),
                 "code.setLabel" => await sessions.SetBlockLabelAsync(Read<SetBlockLabelRequest>(request)).WaitAsync(cancellation),
+                "sessions.diagnostics" => sessions.GetDiagnostics(Read<DiagnosticsRequest>(request)),
                 "jobs.get" => sessions.GetJob(Read<JobRequest>(request).JobId),
                 "jobs.cancel" => sessions.Cancel(Read<JobRequest>(request).JobId),
                 "procedures.list" => sessions.GetProcedures(Read<ProcedureRequest>(request)),

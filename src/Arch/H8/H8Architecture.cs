@@ -55,6 +55,13 @@ namespace Reko.Arch.H8
 
         public PrimitiveType Ptr24 { get; }
 
+        public override void LoadUserOptions(Dictionary<string, object>? options)
+        {
+            if (options is not null) Options = options;
+        }
+
+        public override Dictionary<string, object> SaveUserOptions() => Options;
+
         public override IEnumerable<MachineInstruction> CreateDisassembler(EndianImageReader rdr)
         {
             return new H8Disassembler(this, rdr);

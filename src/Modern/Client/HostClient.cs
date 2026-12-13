@@ -201,6 +201,8 @@ public sealed class HostClient
         CallAsync<SearchAreaCheck>("memory.checkSearchArea", request, token);
     public Task<ResourcePreviewInfo> PreviewResourceAsync(ResourceRequest request, CancellationToken token = default) =>
         CallAsync<ResourcePreviewInfo>("resources.preview", request, token);
+    public Task<DiagnosticReport> GetDiagnosticsAsync(DiagnosticsRequest request, CancellationToken token = default) =>
+        CallAsync<DiagnosticReport>("sessions.diagnostics", request, token);
     public Task<JobInfo> GetJobAsync(Guid jobId, CancellationToken token = default) =>
         CallAsync<JobInfo>("jobs.get", new JobRequest(jobId), token);
     public Task<JobInfo> CancelJobAsync(Guid jobId, CancellationToken token = default) =>

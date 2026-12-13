@@ -45,7 +45,7 @@ public sealed partial class DecompilerTools(HostClient client)
     public Task<SessionInfo> CloseSession(Guid sessionId, long expectedRevision, CancellationToken cancellationToken) =>
         client.CloseSessionAsync(new(sessionId, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_program_properties"), Description("Read a program's architecture, platform, heuristics, output policy, text encoding and on-load script.")]
+    [McpServerTool(Name = "reko_program_properties"), Description("Read a program's architecture, platform, processor and platform settings and selected values, heuristics, output policy, text encoding and on-load script.")]
     public Task<ProgramProperties> ProgramProperties(Guid sessionId, Guid programId, CancellationToken cancellationToken) =>
         client.GetProgramPropertiesAsync(new(sessionId, programId), cancellationToken);
 
@@ -77,14 +77,15 @@ public sealed partial class DecompilerTools(HostClient client)
     public Task<SessionInfo> OpenBinary(string path, CancellationToken cancellationToken) =>
         client.OpenBinaryAsync(path, cancellationToken);
 
-    [McpServerTool(Name = "reko_list_formats"), Description("List configured architecture and platform identifiers for raw image loading. This is a configuration catalog, not a certification of every installed plugin.")]
+    [McpServerTool(Name = "reko_list_formats"), Description("List architecture and platform identifiers, option choices and model presets for reko_open_raw. This is a configuration catalog, not a certification of every installed plugin.")]
     public Task<FormatCatalog> ListFormats(CancellationToken cancellationToken) =>
         client.GetFormatsAsync(cancellationToken);
 
     [McpServerTool(Name = "reko_open_raw"), Description("Open a raw binary with explicit architecture, platform, load address and entry point. Use reko_list_formats for identifiers.")]
     public Task<SessionInfo> OpenRaw(string path, string architecture, string platform, string loadAddress,
-        string entryPoint, CancellationToken cancellationToken) =>
-        client.OpenRawAsync(path, new(architecture, platform, loadAddress, entryPoint), cancellationToken);
+        string entryPoint, CancellationToken cancellationToken,
+        Dictionary<string, string>? processorOptions = null, Dictionary<string, string>? platformOptions = null) =>
+        client.OpenRawAsync(path, new(architecture, platform, loadAddress, entryPoint, processorOptions, platformOptions), cancellationToken);
 
     [McpServerTool(Name = "reko_get_state"), Description("Get an atomic host snapshot, including instance ID, event cursor, session revisions, jobs and output metadata. Use this to attach or resynchronize.")]
     public Task<StateSnapshot> GetState(CancellationToken cancellationToken) => client.GetStateAsync(cancellationToken);
@@ -248,6 +249,15 @@ public sealed partial class DecompilerTools(HostClient client)
     public Task<SessionInfo> SetBlockLabel(Guid sessionId, Guid procedureId, string blockId, string? label, long expectedRevision,
         CancellationToken cancellationToken) =>
         client.SetBlockLabelAsync(new(sessionId, procedureId, blockId, label, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_list_diagnostics"), Description("Read session diagnostics and console text by output source. Filter severities independently. Targets identify program, address, procedure, block or project file and one-based line, including script stack frames.")]
+    public Task<DiagnosticReport> ListDiagnostics(Guid sessionId, CancellationToken cancellationToken,
+        bool errors = true, bool warnings = true, bool information = true) =>
+        client.GetDiagnosticsAsync(new(sessionId, new(errors, warnings, information)), cancellationToken);
+
+    [McpServerTool(Name = "reko_read_project_file"), Description("Read a project script or metadata file using the absolute path from a diagnostic target or stack frame. Lines are one-based.")]
+    public Task<ProjectFileText> ReadProjectFile(Guid sessionId, string path, CancellationToken cancellationToken) =>
+        client.ReadProjectFileAsync(new(sessionId, path), cancellationToken);
 
     [McpServerTool(Name = "reko_get_job"), Description("Read job state, progress and diagnostics. Completed jobs have output; failed jobs report errors.")]
     public Task<JobInfo> GetJob(Guid jobId, CancellationToken cancellationToken) =>

@@ -237,8 +237,14 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   shared, revisioned analysis option.
 - Edit the selected procedure's C declaration to update its return/parameter
   types, then regenerate output. Edits are revision checked and persisted.
-- Select a diagnostic with an address location and choose **Navigate to
-  diagnostic location** to open disassembly there.
+- In **Diagnostics**, use **Filter** to choose errors, warnings and information.
+  The selection is saved locally. Ctrl+A selects visible rows and Ctrl+C copies
+  the severity, location and message. Double-click or press Enter to open memory
+  at an address or jump instruction, view a procedure, block or statement in code,
+  or open a project file at a reported line. **Stack trace** lists script frames.
+  Frames outside project scripts and metadata are display-only.
+- In **Console**, choose **Activity** for this workspace or an engine source
+  such as **Scripting** for output shared with other clients.
 - Source, procedure, disassembly, memory, and resource documents load bounded pages.
   Use **Load next page** or **More** in the procedure list to continue.
 - **File > Open raw image** asks for architecture, platform, base address, and
@@ -276,6 +282,7 @@ JSON-RPC substitute.
 
 ### MCP tools
 
+- `reko_list_diagnostics`, `reko_read_project_file`
 - `reko_host_info`, `reko_get_state`, `reko_get_changes`, `reko_list_sessions`
 - `reko_open_binary`, `reko_open_or_browse`, `reko_save_project`, `reko_close_session`
 - `reko_list_formats`, `reko_open_raw`, `reko_list_assemblers`, `reko_open_assembler`
@@ -317,6 +324,16 @@ array and repeat with the same path until the host returns a session.
 Each field has a string offset, dataType, name and description. The preview
 and symbol listings are transient. Segment layout is read-only. Avalonia
 fonts, colors and shortcuts are local to the GUI.
+
+Use `reko_list_diagnostics` with a `sessionId` to read diagnostics and
+`consoleOutput` by source, including before a job starts. The optional
+`errors`, `warnings` and `information` flags default to true and apply only
+to that request. The host retains up to 256 diagnostics and reports the
+omitted count separately. It keeps the last 65,536 characters per console
+source for up to 16 sources. Diagnostic targets supply IDs and addresses
+for `reko_read_memory`, `reko_read_procedure_code` or `reko_locate_in_code_view`.
+Use a file target's `path` or a stack frame's `projectPath` with
+`reko_read_project_file`. Line numbers start at one.
 
 Scanning and decompilation return jobs immediately. Poll `reko_get_job` until
 its state is `Completed`, `Failed`, or `Cancelled`. After a successful scan,
@@ -452,8 +469,7 @@ Memory search is limited to 64 MiB and 10,000 hits per request. Procedure
 signature editing covers C function declarations, not arbitrary type-library or
 global-data editing. Resources are shown as bytes rather than specialized image,
 audio, or structured-resource previews. Call graphs use a simple grid layout,
-not a full graph-layout engine. Diagnostics navigation currently handles
-address locations. See the parity table in the
+not a full graph-layout engine. See the parity table in the
 [architecture plan](../../doc/netmq-architecture-plan.md) for the remaining
 Windows Forms work.
 Native plugin deployment is still the existing engine bundle's responsibility.

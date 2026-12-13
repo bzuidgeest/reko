@@ -33,6 +33,9 @@ public sealed class PaneShortcut : CommunityToolkit.Mvvm.ComponentModel.Observab
     public static PaneShortcut ProcedureOpen { get; } = new(nameof(ProcedureOpen), "Procedures", "Open procedure", "Enter");
     public static PaneShortcut Search { get; } = new(nameof(Search), "Search box", "Search", "Enter");
     public static PaneShortcut SearchOpen { get; } = new(nameof(SearchOpen), "Find results", "Open result", "Enter");
+    public static PaneShortcut DiagnosticOpen { get; } = new(nameof(DiagnosticOpen), "Diagnostics", "Navigate", "Enter");
+    public static PaneShortcut DiagnosticCopy { get; } = new(nameof(DiagnosticCopy), "Diagnostics", "Copy", "Ctrl+C");
+    public static PaneShortcut DiagnosticSelect { get; } = new(nameof(DiagnosticSelect), "Diagnostics", "Select all", "Ctrl+A");
     public static PaneShortcut MemoryGo { get; } = new(nameof(MemoryGo), "Memory address", "Go to address", "Enter");
     public static PaneShortcut MemoryCopy { get; } = new(nameof(MemoryCopy), "Memory", "Copy", "Ctrl+C");
     public static PaneShortcut MarkType { get; } = new(nameof(MarkType), "Memory", "Mark type", "Ctrl+T");

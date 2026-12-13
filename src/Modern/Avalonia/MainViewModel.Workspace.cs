@@ -149,7 +149,8 @@ public sealed partial class MainViewModel
         var edit = await Dialogs.EditProgramPropertiesAsync(properties, editable: session.JobId is null);
         if (edit is null) return;
         await client.SetProgramPropertiesAsync(new(session.Id, program.Id, edit.Platform, edit.OutputFilePolicy,
-            edit.Heuristics, edit.OnLoadScriptEnabled, edit.OnLoadScript, properties.Revision), token);
+            edit.Heuristics, edit.OnLoadScriptEnabled, edit.OnLoadScript, properties.Revision,
+            edit.ProcessorOptions, edit.PlatformOptions, edit.AssemblyOutput), token);
         await ApplyStateAsync(await client.GetStateAsync(token));
         Status = $"Updated properties of {program.Name}.";
         AppendActivity(Status);
@@ -214,7 +215,7 @@ public sealed partial class MainViewModel
         AppendActivity(Status);
     }
 
-    private async Task OpenProjectFileAsync(SessionInfo session, string path, bool activate = true)
+    private async Task OpenProjectFileAsync(SessionInfo session, string path, bool activate = true, int? line = null)
     {
         var file = await client.ReadProjectFileAsync(new(session.Id, path), token);
         var latest = Sessions.FirstOrDefault(item => item.Id == session.Id) ?? session;
@@ -231,6 +232,7 @@ public sealed partial class MainViewModel
         }
         document.SessionId = session.Id;
         document.Revision = file.Revision;
+        if (line is > 0) document.GoToLine(line.Value);
         document.IsEditable = isScript && latest.JobId is null;
         document.Descriptor = new("file", session.Id, Argument: path);
         document.Reload = updated => document.IsDirty ? Task.CompletedTask : OpenProjectFileAsync(updated, path, activate: false);

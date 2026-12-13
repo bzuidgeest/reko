@@ -7,7 +7,9 @@ using Reko.Modern.Protocol;
 namespace Reko.Modern.Avalonia;
 
 public sealed record ProgramPropertiesEdit(string Platform, string? OutputFilePolicy, IReadOnlyList<string> Heuristics,
-    bool OnLoadScriptEnabled, string? OnLoadScript);
+    bool OnLoadScriptEnabled, string? OnLoadScript,
+    IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null,
+    AssemblyOutputOptions? AssemblyOutput = null);
 
 public enum ConfirmResult { Yes, No, Cancel }
 
@@ -32,6 +34,7 @@ public interface IWorkspaceDialogs
     Task<(string Path, string Architecture, string? LoadAddress)?> ChooseAssemblerFileAsync(AssemblerCatalog catalog);
     Task ShowAboutAsync(HostInfo host);
     Task<ProcedureEdit?> EditProcedureAsync(ProcedureUser procedure, Func<string, Task<SignatureCheck>> checkSignature);
+    Task<DiagnosticFilter?> FilterDiagnosticsAsync(DiagnosticFilter filter);
     Task<string?> ChooseAsync(string title, string label, IReadOnlyList<(string Value, string Title)> items, string? selected);
     Task<bool?> AskFlagAsync(string title, string label, bool value);
     Task SetClipboardTextAsync(string text);
@@ -106,6 +109,9 @@ public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
 
     public Task<ProcedureEdit?> EditProcedureAsync(ProcedureUser procedure, Func<string, Task<SignatureCheck>> checkSignature) =>
         new EditProcedureDialog(procedure, checkSignature).ShowDialog<ProcedureEdit?>(owner);
+
+    public Task<DiagnosticFilter?> FilterDiagnosticsAsync(DiagnosticFilter filter) =>
+        new DiagnosticFilterDialog(filter).ShowDialog<DiagnosticFilter?>(owner);
 
     public Task<string?> ChooseAsync(string title, string label, IReadOnlyList<(string Value, string Title)> items, string? selected) =>
         new ChooseDialog(title, label, items, selected).ShowDialog<string?>(owner);
@@ -196,6 +202,21 @@ internal sealed class ChooseDialog : DialogBase
         ok.Click += (_, _) => Close(list.SelectedItem is string title ? items.First(item => item.Title == title).Value : null);
         cancel.Click += (_, _) => Close(null);
         Content = new StackPanel { Margin = new Thickness(16), Spacing = 8, Children = { new TextBlock { Text = label }, filter, list, Buttons(ok, cancel) } };
+    }
+}
+
+internal sealed class DiagnosticFilterDialog : DialogBase
+{
+    public DiagnosticFilterDialog(DiagnosticFilter filter) : base("Filter diagnostics", 340, 220)
+    {
+        var errors = new CheckBox { Content = "Errors", IsChecked = filter.Errors };
+        var warnings = new CheckBox { Content = "Warnings", IsChecked = filter.Warnings };
+        var info = new CheckBox { Content = "Information", IsChecked = filter.Information };
+        var ok = new Button { Content = "OK", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        ok.Click += (_, _) => Close(new DiagnosticFilter(errors.IsChecked == true, warnings.IsChecked == true, info.IsChecked == true));
+        cancel.Click += (_, _) => Close(null);
+        Content = new StackPanel { Margin = new Thickness(16), Spacing = 8, Children = { errors, warnings, info, Buttons(ok, cancel) } };
     }
 }
 
@@ -457,6 +478,17 @@ internal sealed class ProgramPropertiesDialog : DialogBase
             HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = editable
         };
         AutomationPropertiesHelper.SetName(platform, "Platform");
+        var processorOptions = new AnalysisSettingsPanel { IsEnabled = editable };
+        processorOptions.ShowOptions(properties.ProcessorSettings?.Options, properties.ProcessorOptions, properties.ProcessorSettings?.Models);
+        var platformOptions = new AnalysisSettingsPanel { IsEnabled = editable };
+        void UpdatePlatform()
+        {
+            if (platform.SelectedItem is string name)
+                platformOptions.ShowOptions(properties.PlatformSettings?.GetValueOrDefault(name),
+                    name == properties.Platform ? properties.PlatformOptions : null);
+        }
+        platform.SelectionChanged += (_, _) => UpdatePlatform();
+        UpdatePlatform();
         var policies = new[] { ("Separate file per segment", "Segment"), ("Single file per program", "SingleFile") };
         var policy = new ComboBox
         {
@@ -465,6 +497,9 @@ internal sealed class ProgramPropertiesDialog : DialogBase
             HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = editable
         };
         AutomationPropertiesHelper.SetName(policy, "Output files");
+        var addresses = new CheckBox { Content = "Show addresses", IsChecked = properties.AssemblyOutput?.ShowAddresses == true, IsEnabled = editable };
+        var bytes = new CheckBox { Content = "Show instruction bytes", IsChecked = properties.AssemblyOutput?.ShowBytes == true, IsEnabled = editable };
+        var canonical = new CheckBox { Content = "Render instructions canonically", IsChecked = properties.AssemblyOutput?.RenderCanonically == true, IsEnabled = editable };
         var heuristics = properties.AvailableHeuristics.Select(item => (item, new CheckBox
         {
             Content = item.Title, IsChecked = properties.Heuristics.Contains(item.Id), IsEnabled = editable,
@@ -485,16 +520,24 @@ internal sealed class ProgramPropertiesDialog : DialogBase
             Close(new ProgramPropertiesEdit(platform.SelectedItem as string ?? properties.Platform,
                 policy.SelectedIndex >= 0 ? policies[policy.SelectedIndex].Item2 : properties.OutputFilePolicy,
                 heuristics.Where(item => item.Item2.IsChecked == true).Select(item => item.item.Id).ToArray(),
-                runScript.IsChecked == true, string.IsNullOrEmpty(script.Text) ? null : script.Text));
+                runScript.IsChecked == true, string.IsNullOrEmpty(script.Text) ? null : script.Text,
+                processorOptions.Values, platformOptions.Values,
+                new(addresses.IsChecked == true, bytes.IsChecked == true, canonical.IsChecked == true)));
         };
         cancel.Click += (_, _) => Close(null);
         var panel = new StackPanel { Margin = new Thickness(16), Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = $"File: {properties.Path}", TextWrapping = global::Avalonia.Media.TextWrapping.Wrap });
         panel.Children.Add(new TextBlock { Text = $"Architecture: {properties.ArchitectureDescription} ({properties.Architecture})" });
+        panel.Children.Add(processorOptions);
         panel.Children.Add(new TextBlock { Text = "Platform" });
         panel.Children.Add(platform);
+        panel.Children.Add(platformOptions);
         panel.Children.Add(new TextBlock { Text = "Output files" });
         panel.Children.Add(policy);
+        panel.Children.Add(new TextBlock { Text = "Assembly output", FontWeight = global::Avalonia.Media.FontWeight.SemiBold });
+        panel.Children.Add(addresses);
+        panel.Children.Add(bytes);
+        panel.Children.Add(canonical);
         panel.Children.Add(new TextBlock { Text = "Heuristic scanning", FontWeight = global::Avalonia.Media.FontWeight.SemiBold });
         foreach (var (item, box) in heuristics.Where(item => !item.item.Analysis)) panel.Children.Add(box);
         panel.Children.Add(new TextBlock { Text = "Analysis heuristics", FontWeight = global::Avalonia.Media.FontWeight.SemiBold });

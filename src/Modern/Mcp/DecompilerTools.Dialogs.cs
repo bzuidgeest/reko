@@ -67,11 +67,13 @@ public sealed partial class DecompilerTools
         CancellationToken cancellationToken = default) =>
         client.LoadSymbolsAsync(new(sessionId, programId, path, provider), cancellationToken);
 
-    [McpServerTool(Name = "reko_set_program_properties"), Description("Replace program settings before analysis. Read reko_program_properties first and pass through unchanged values. Heuristics are IDs. The on-load script can execute on the host. Requires the current revision.")]
+    [McpServerTool(Name = "reko_set_program_properties"), Description("Replace program settings before analysis. Read reko_program_properties first and pass through unchanged values. Heuristics are IDs. Optional processorOptions and platformOptions map setting names to listed choice values. Omit a map to preserve existing settings on the same platform. assemblyOutput controls addresses, bytes and canonical rendering in generated assembly. The on-load script can execute on the host. Requires the current revision.")]
     public Task<SessionInfo> SetProgramProperties(Guid sessionId, Guid programId, string platform, string? outputFilePolicy,
-        string[] heuristics, bool onLoadScriptEnabled, string? onLoadScript, long expectedRevision, CancellationToken cancellationToken) =>
+        string[] heuristics, bool onLoadScriptEnabled, string? onLoadScript, long expectedRevision, CancellationToken cancellationToken,
+        Dictionary<string, string>? processorOptions = null, Dictionary<string, string>? platformOptions = null,
+        AssemblyOutputOptions? assemblyOutput = null) =>
         client.SetProgramPropertiesAsync(new(sessionId, programId, platform, outputFilePolicy, heuristics, onLoadScriptEnabled,
-            onLoadScript, expectedRevision), cancellationToken);
+            onLoadScript, expectedRevision, processorOptions, platformOptions, assemblyOutput), cancellationToken);
 
     [McpServerTool(Name = "reko_get_procedure_settings"), Description("Read a scanned procedure's editable name, signature, flags, varargs parser, debug tracing and revision before reko_edit_procedure.")]
     public Task<ProcedureUser> GetProcedureSettings(Guid sessionId, Guid procedureId, CancellationToken cancellationToken) =>

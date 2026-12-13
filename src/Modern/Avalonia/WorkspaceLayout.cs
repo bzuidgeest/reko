@@ -53,6 +53,21 @@ public sealed class TextFileDocument : SourceDocument
 {
     private bool isEditable;
     private string savedText = "";
+    private int caretIndex;
+    public int CaretIndex { get => caretIndex; set => SetProperty(ref caretIndex, value); }
+
+    public void GoToLine(int line)
+    {
+        int position = 0;
+        while (line > 1 && position < Text.Length)
+        {
+            var c = Text[position++];
+            if (c == '\r' && position < Text.Length && Text[position] == '\n') position++;
+            if (c is '\r' or '\n') line--;
+        }
+        CaretIndex = position;
+    }
+
     public required string Path { get; init; }
     public bool IsEditable { get => isEditable; set => SetProperty(ref isEditable, value); }
     public bool IsDirty => Text != savedText;

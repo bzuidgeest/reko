@@ -133,6 +133,7 @@ namespace Reko.Arch.SuperH
 
         public override void LoadUserOptions(Dictionary<string, object>? options)
         {
+            if (options is not null) Options = options;
             Endianness = (options is not null && options.TryGetValue(ProcessorOption.Endianness, out var oEndian)
                 && oEndian is string sEndian
                 && string.Compare(sEndian, "be") == 0)

@@ -110,19 +110,36 @@ public sealed partial class SessionManager
                 if (string.IsNullOrWhiteSpace(raw.Architecture) || string.IsNullOrWhiteSpace(raw.Platform)
                     || string.IsNullOrWhiteSpace(raw.LoadAddress) || string.IsNullOrWhiteSpace(raw.EntryPoint))
                     throw new RequestException("InvalidRawOptions", "Specify architecture, platform, load address and entry point.");
-                var architecture = configuration.GetArchitecture(raw.Architecture);
+                var definition = configuration.GetArchitectures().FirstOrDefault(d => d.Name == raw.Architecture);
+                var processor = DescribeProcessor(definition);
+                var rawEdit = session.Info.Programs.FirstOrDefault() is { } firstProgram
+                    ? session.ProgramPropertyEdits.GetValueOrDefault(firstProgram.Id) : null;
+                var values = ValidateOptions(processor.Options, rawEdit?.ProcessorOptions ?? raw.ProcessorOptions);
+                if (raw.Architecture == "pic" && values?.ContainsKey("Model") != true)
+                    throw new RequestException("InvalidRawOptions", "Select a PIC model from the installed device database.");
+                var processorOptions = values is { Count: > 0 } ? EngineOptions(values) : null;
+                var architecture = configuration.GetArchitecture(raw.Architecture, processorOptions);
+                if (processorOptions is not null) architecture?.LoadUserOptions(processorOptions);
                 if (architecture is null || !architecture.TryParseAddress(raw.LoadAddress, out _)
                     || !architecture.TryParseAddress(raw.EntryPoint, out _)
                     || !configuration.GetEnvironments().Any(platform => platform.Name == raw.Platform))
                     throw new RequestException("InvalidRawOptions", "Unknown architecture/platform or an invalid architecture-specific address.");
-                input = loader.LoadRawImage(new LoadDetails
+                var rawProgram = loader.LoadRawImage(new LoadDetails
                 {
                     Location = location,
                     ArchitectureName = raw.Architecture,
+                    LoaderName = "raw",
+                    ArchitectureOptions = processorOptions,
                     PlatformName = raw.Platform,
                     LoadAddress = raw.LoadAddress,
                     EntryPoint = new EntryPointDefinition { Address = raw.EntryPoint }
                 });
+                if (raw.PlatformOptions is { Count: > 0 } && rawEdit?.PlatformOptions is null)
+                {
+                    var settings = DescribePlatforms(configuration).GetValueOrDefault(raw.Platform) ?? [];
+                    rawProgram.Platform.LoadUserOptions(EngineOptions(ValidateOptions(settings, raw.PlatformOptions)!));
+                }
+                input = rawProgram;
             }
             else if (session.Request.AssemblerArchitecture is { } assemblerArchitecture)
                 input = Assemble(services, loader, location, assemblerArchitecture, session.Request.AssemblerLoadAddress);
@@ -184,6 +201,7 @@ public sealed partial class SessionManager
                     throw new RequestException("InputChanged", "The loaded project's program layout no longer matches its saved snapshot.");
                 programs = session.Info.Programs.ToArray();
             }
+            session.Listener.BindProject(project, programs);
             var hashes = new Dictionary<string, string>(comparer) { [session.Request.Path] = rootHash };
             foreach (var (program, index) in project.Programs.Select((program, index) => (program, index)))
             {
@@ -453,7 +471,11 @@ public sealed partial class SessionManager
         using var services = CreateServices(new EngineListener());
         var configuration = services.RequireService<IConfigurationService>();
         return new FormatCatalog(configuration.GetArchitectures().Select(item => item.Name).OfType<string>().Order().ToArray(),
-            configuration.GetEnvironments().Select(item => item.Name).OfType<string>().Order().ToArray());
+            configuration.GetEnvironments().Select(item => item.Name).OfType<string>().Order().ToArray(),
+            configuration.GetArchitectures().Where(item => item.Name is not null)
+                .Select(item => (item.Name, Settings: DescribeProcessor(item)))
+                .Where(item => item.Settings.Options.Count > 0 || item.Settings.Models.Count > 0)
+                .ToDictionary(item => item.Name!, item => item.Settings), DescribePlatforms(configuration));
     });
 
     public Task<MemoryRegionInfo[]> GetMemoryMapAsync(ProgramRequest request) => OnEngine(() =>

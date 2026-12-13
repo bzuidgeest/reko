@@ -146,7 +146,7 @@ namespace Reko.Environments.AmigaOS
             var offset = ((Constant?) match.CapturedExpression("Offset")!).ToInt32();
             if (reg != Registers.a6)
                 return null;
-            funcs ??= LoadLibraryDef("exec", 33, metadata);
+            funcs ??= LoadLibraryDef("exec", kickstartVersion ?? 33, metadata);
             return funcs.TryGetValue(offset, out SystemService? svc) ? svc : null;
         }
 
@@ -199,10 +199,22 @@ namespace Reko.Environments.AmigaOS
             return selected_librarties.Values.ToList();
         }
 
+        private int? kickstartVersion;
+
         public void SetKickstartVersion(int v)
         {
-            List<String> lib_list = GetLibrarySetForKickstartVersion(v);
+            kickstartVersion = v;
+            funcs = null;
         }
+
+        public override void LoadUserOptions(Dictionary<string, object> options)
+        {
+            if (options.TryGetValue("Kickstart", out var value) && int.TryParse(value.ToString(), out int version))
+                SetKickstartVersion(version);
+        }
+
+        public override Dictionary<string, object>? SaveUserOptions() =>
+            kickstartVersion is int version ? new() { ["Kickstart"] = version.ToString() } : null;
 
         /// <summary>
         /// AmigaOS doesn't appear to define a calling convention; each fn is ad-hoc.
@@ -250,7 +262,10 @@ namespace Reko.Environments.AmigaOS
             var fsSvc = Services.RequireService<IFileSystemService>();
             var tser = new TypeLibraryDeserializer(this, true, libDst);
             var sser = new ProcedureSerializer(this, tser, DefaultCallingConvention);
-            using (var rdr = new StreamReader(fsSvc.CreateFileStream(tlSvc.InstalledFileLocation(lib_name + ".funcs"), FileMode.Open, FileAccess.Read)))
+            var path = tlSvc.InstalledFileLocation($"{lib_name}_v{version}.funcs");
+            if (!fsSvc.FileExists(path))
+                path = tlSvc.InstalledFileLocation(lib_name + ".funcs");
+            using (var rdr = new StreamReader(fsSvc.CreateFileStream(path, FileMode.Open, FileAccess.Read)))
             {
                 var fpp = new FuncsFileParser((M68kArchitecture)this.Architecture, rdr);
                 fpp.Parse();

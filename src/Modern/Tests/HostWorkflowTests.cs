@@ -71,6 +71,32 @@ public sealed class HostWorkflowTests
                 Click("OK");
                 await Task.Yield();
             }
+            var filter = dialogs.FilterDiagnosticsAsync(new());
+            Active().GetVisualDescendants().OfType<CheckBox>().Single(b => Equals(b.Content, "Warnings")).IsChecked = false;
+            Click("OK");
+            Assert.That(await filter, Is.EqualTo(new DiagnosticFilter(Warnings: false)));
+            filter = dialogs.FilterDiagnosticsAsync(new());
+            Click("Cancel");
+            Assert.That(await filter, Is.Null);
+            var formats = await client.GetFormatsAsync();
+            var raw = window.ChooseRawOptionsAsync(formats);
+            var architecture = Active().GetVisualDescendants().OfType<ComboBox>().First();
+            architecture.SelectedItem = "x86-real-16";
+            Active().GetVisualDescendants().OfType<ComboBox>().Single(box => box.PlaceholderText == "Choose a model preset").SelectedItem = "80286";
+            Click("Open");
+            var selected = await raw;
+            Assert.That(selected!.ProcessorOptions!["ISA"], Is.EqualTo("80286"));
+            Assert.That(selected.ProcessorOptions["FPUCoproc"], Is.EqualTo("false"));
+            var pathRaw = Path.Combine(directory, "properties.raw");
+            File.WriteAllBytes(pathRaw, [0xC3]);
+            var session = await client.OpenRawAsync(pathRaw, selected with { Platform = "ms-dos", LoadAddress = "0C00:0100", EntryPoint = "0C00:0100" });
+            var properties = await client.GetProgramPropertiesAsync(new(session.Id, session.Programs.Single().Id));
+            var editProperties = dialogs.EditProgramPropertiesAsync(properties, true);
+            Active().GetVisualDescendants().OfType<CheckBox>().Single(box => Equals(box.Content, "Show instruction bytes")).IsChecked = true;
+            Click("OK");
+            var changed = await editProperties;
+            Assert.That(changed!.ProcessorOptions!["ISA"], Is.EqualTo("80286"));
+            Assert.That(changed.AssemblyOutput!.ShowBytes, Is.True);
             var preview = dialogs.EditStructureAsync(draft => client.PreviewStructureAsync(draft));
             Active().GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "StructureName").Text = "Example";
             Click("Add field");
@@ -579,6 +605,26 @@ public sealed class HostWorkflowTests
             job = await Invoke<JobInfo>("reko_get_job", new Dictionary<string, object?> { ["jobId"] = job.Id });
         }
         Assert.That(job.State, Is.EqualTo(JobState.Completed), job.Error);
+        var report = await Invoke<DiagnosticReport>("reko_list_diagnostics", new()
+        {
+            ["sessionId"] = session.Id, ["errors"] = false, ["warnings"] = false, ["information"] = false
+        });
+        Assert.That(report.Items, Is.Empty);
+        var scriptPath = Path.Combine(directory, $"mcp-{Guid.NewGuid():N}.py");
+        await File.WriteAllTextAsync(scriptPath, "# project script", timeout.Token);
+        var scriptSession = await Invoke<SessionInfo>("reko_open_binary", new() { ["path"] = binary });
+        await Invoke<SessionInfo>("reko_edit_project_input", new()
+        {
+            ["sessionId"] = scriptSession.Id, ["kind"] = "Script", ["path"] = scriptPath,
+            ["add"] = true, ["expectedRevision"] = scriptSession.Revision
+        });
+        var console = await Invoke<DiagnosticReport>("reko_list_diagnostics", new() { ["sessionId"] = scriptSession.Id });
+        Assert.That(console.ConsoleOutput["Scripting"], Does.Contain(scriptPath));
+        var projectFile = await Invoke<ProjectFileText>("reko_read_project_file", new()
+        {
+            ["sessionId"] = scriptSession.Id, ["path"] = scriptPath
+        });
+        Assert.That(projectFile.Text, Is.EqualTo(File.ReadAllText(scriptPath)));
         var outputs = await Invoke<OutputInfo[]>("reko_list_outputs", new Dictionary<string, object?> { ["sessionId"] = session.Id });
         var source = outputs.First(output => output.Name.EndsWith(".c", StringComparison.Ordinal));
         var chunk = await Invoke<OutputChunk>("reko_read_output", new Dictionary<string, object?>
@@ -656,6 +702,29 @@ public sealed class HostWorkflowTests
             Assert.That(preview.Text, Does.Contain("int32 count;").And.Contain("0x4: length"));
             Assert.That((await Invoke<DeclarationCheck>("reko_check_type", new() { ["type"] = "i32" })).Valid, Is.True);
             Assert.That((await Invoke<DeclarationCheck>("reko_check_type", new() { ["type"] = "" })).Valid, Is.False);
+            var formats = await Invoke<FormatCatalog>("reko_list_formats", []);
+            Assert.That(formats.ProcessorSettings!["x86-real-16"].Models.Select(model => model.Name), Does.Contain("8086"));
+            var rawPath = Path.Combine(directory, $"options-{launchThroughHost}.raw");
+            File.WriteAllBytes(rawPath, [0xC3]);
+            var raw = await Invoke<SessionInfo>("reko_open_raw", new()
+            {
+                ["path"] = rawPath, ["architecture"] = "x86-real-16", ["platform"] = "ms-dos",
+                ["loadAddress"] = "0C00:0100", ["entryPoint"] = "0C00:0100",
+                ["processorOptions"] = new Dictionary<string, string> { ["Emulate8087"] = "false" }
+            });
+            var rawTarget = new Dictionary<string, object?> { ["sessionId"] = raw.Id, ["programId"] = raw.Programs.Single().Id };
+            var rawSettings = await Invoke<ProgramProperties>("reko_program_properties", rawTarget);
+            Assert.That(rawSettings.ProcessorOptions!["Emulate8087"], Is.EqualTo("false"));
+            await Invoke<SessionInfo>("reko_set_program_properties", new(rawTarget)
+            {
+                ["platform"] = rawSettings.Platform, ["outputFilePolicy"] = null, ["heuristics"] = rawSettings.Heuristics,
+                ["onLoadScriptEnabled"] = false, ["onLoadScript"] = null, ["expectedRevision"] = rawSettings.Revision,
+                ["processorOptions"] = new Dictionary<string, string> { ["Emulate8087"] = "true" },
+                ["assemblyOutput"] = new { showAddresses = true, showBytes = true, renderCanonically = false }
+            });
+            rawSettings = await Invoke<ProgramProperties>("reko_program_properties", rawTarget);
+            Assert.That(rawSettings.ProcessorOptions!["Emulate8087"], Is.EqualTo("true"));
+            Assert.That(rawSettings.AssemblyOutput, Is.EqualTo(new AssemblyOutputOptions(true, true, false)));
             var catalog = await Invoke<SymbolCatalog>("reko_list_symbol_sources", []);
             Assert.That(catalog.Sources.Select(s => s.Name), Does.Contain("pdb"));
             Assert.That(await Invoke<SymbolProvider[]>("reko_list_symbol_classes", new() { ["assembly"] = "Reko.Core.dll" }), Is.Empty);
@@ -1409,6 +1478,8 @@ public sealed class HostWorkflowTests
         public string? Clipboard { get; private set; }
         public Task<ProcedureEdit?> EditProcedureAsync(ProcedureUser procedure, Func<string, Task<SignatureCheck>> checkSignature) =>
             Procedure(procedure, checkSignature);
+        public DiagnosticFilter? Filter { get; set; }
+        public Task<DiagnosticFilter?> FilterDiagnosticsAsync(DiagnosticFilter filter) => Task.FromResult(Filter);
         public Task<string?> ChooseAsync(string title, string label, IReadOnlyList<(string Value, string Title)> items, string? selected) =>
             Task.FromResult(Choose(items));
         public Task<bool?> AskFlagAsync(string title, string label, bool value) => Task.FromResult(Flag);
@@ -1527,6 +1598,82 @@ public sealed class HostWorkflowTests
             Assert.That((await client.ListSessionsAsync()).Any(session => session.Id == id), Is.False);
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task DiagnosticFiltersRetainRowsAndNavigateToCodeAndMemory()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        var dialogs = new ScriptedDialogs();
+        var preferences = Path.Combine(directory, "diagnostics.json");
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            preferences: new WorkspacePreferences(preferences), dialogs: dialogs);
+        await model.ConnectAsync();
+        await model.OpenCommand.ExecuteAsync(null);
+        await model.DecompileCommand.ExecuteAsync(null);
+        var session = model.SelectedSession!;
+        var report = await client.GetDiagnosticsAsync(new(session.Id));
+        var hidden = await client.GetDiagnosticsAsync(new(session.Id, new(false, false, false)));
+        Assert.That(hidden.Items, Is.Empty);
+        Assert.That(report.Items, Is.Not.Empty, model.Status);
+        Assert.That(model.Diagnostics, Is.EqualTo(report.Items));
+        dialogs.Filter = new(false, false, false);
+        await model.FilterDiagnosticsCommand.ExecuteAsync(null);
+        Assert.That(model.Diagnostics, Is.Empty);
+        Assert.That(new WorkspacePreferences(preferences).Data.DiagnosticFilter, Is.EqualTo(dialogs.Filter));
+        dialogs.Filter = new();
+        await model.FilterDiagnosticsCommand.ExecuteAsync(null);
+        Assert.That(model.Diagnostics, Is.EqualTo(report.Items));
+        var warning = report.Items.First(d => d.Target?.ProgramId == session.Programs[0].Id);
+        model.SelectedDiagnostic = warning;
+        await model.CopyDiagnosticsCommand.ExecuteAsync(null);
+        Assert.That(dialogs.Clipboard, Does.Contain(warning.Message));
+        await model.NavigateDiagnosticCommand.ExecuteAsync(null);
+        Assert.That(model.Address, Is.EqualTo(warning.Target!.Address), model.Status);
+        var procedure = model.Procedures.First();
+        model.SelectedDiagnostic = new("warning", "test", procedure.Name,
+            new(DiagnosticKind.Procedure, procedure.ProgramId, procedure.Address, procedure.Address, procedure.Id));
+        await model.NavigateDiagnosticCommand.ExecuteAsync(null);
+        Assert.That(model.OpenDocuments.OfType<CodeDocument>().Any(d => d.OpenedProcedure?.Id == procedure.Id), Is.True, model.Status);
+        model.SelectedDiagnostic = new("warning", "test", procedure.Address,
+            new(DiagnosticKind.Address, procedure.ProgramId, procedure.Address));
+        await model.NavigateDiagnosticCommand.ExecuteAsync(null);
+        Assert.That(model.OpenDocuments.OfType<MemoryDocument>().Single().Program.Id, Is.EqualTo(procedure.ProgramId), model.Status);
+        model.SelectedDiagnostic = new("info", "test", "TypeAnalysis");
+        Assert.That(model.NavigateDiagnosticCommand.CanExecute(null), Is.False);
+    }
+
+    [AvaloniaTest]
+    public async Task ScriptDiagnosticsOpenTheFailingLineAndExposeConsoleOutput()
+    {
+        var dialogs = new ScriptedDialogs();
+        var script = Path.Combine(directory, $"error-{Guid.NewGuid():N}.py");
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(binary), dialogs: dialogs);
+        await model.ConnectAsync();
+        await model.OpenCommand.ExecuteAsync(null);
+        dialogs.Files.Enqueue(script);
+        await model.NewScriptCommand.ExecuteAsync(null);
+        var document = model.OpenDocuments.OfType<TextFileDocument>().Single(item => item.Path == script);
+        document.Text = "def failed(program):\n    raise Exception('test failure')\nreko.on.program_scanned += failed\n";
+        await document.SaveCommand!.ExecuteAsync(null);
+        await model.DecompileCommand.ExecuteAsync(null);
+        var report = await client.GetDiagnosticsAsync(new(model.SelectedSession!.Id));
+        Assert.That(report.ConsoleOutput.Keys, Does.Contain("Scripting"), model.Status);
+        model.ConsoleSource = "Scripting";
+        Assert.That(model.ConsoleText, Does.Contain("test failure"), model.Status);
+        var error = report.Items.First(d => d.Target?.Path == script);
+        Assert.That(error.Target!.LineNumber, Is.EqualTo(2));
+        model.SelectedDiagnostic = error;
+        await model.NavigateDiagnosticCommand.ExecuteAsync(null);
+        Assert.That(document.CaretIndex, Is.EqualTo(document.Text.IndexOf('\n') + 1), model.Status);
+        Assert.That(document.IsEditable, Is.False);
+        var frame = error.Target.Frames!.ToList().FindIndex(f => f.ProjectPath == script && f.LineNumber == 2);
+        Assert.That(frame, Is.GreaterThanOrEqualTo(0));
+        dialogs.Choose = items => items[frame].Value;
+        document.CaretIndex = 0;
+        await model.DiagnosticStackCommand.ExecuteAsync(null);
+        Assert.That(document.CaretIndex, Is.EqualTo(document.Text.IndexOf('\n') + 1), model.Status);
     }
 
     [AvaloniaTest]
@@ -1879,6 +2026,61 @@ public sealed class HostWorkflowTests
         session = manager.GetSession(session.Id);
         var locked = Assert.ThrowsAsync<RequestException>(() => manager.WriteScriptAsync(new(session.Id, script, "pass\n", session.Revision)));
         Assert.That(locked!.Code, Is.EqualTo("AnalysisStarted"));
+    }
+
+    [Test]
+    public async Task ProcessorOptionsControlDecodingAndSurviveSessionAndProjectReload()
+    {
+        const string address = "0C00:0100";
+        var store = Path.Combine(directory, $"processor-{Guid.NewGuid():N}");
+        var path = Path.Combine(directory, $"processor-{Guid.NewGuid():N}.raw");
+        var project = path + ".dcproject";
+        File.WriteAllBytes(path, [0xCD, 0x39, 0x5E, 0xEA, 0xC3]);
+        SessionInfo session;
+        Guid program;
+        await using (var host = new SessionManager(runtime!, store))
+        {
+            session = await host.OpenAsync(new OpenBinaryRequest(path, new("x86-real-16", "ms-dos", address, address,
+                new Dictionary<string, string> { ["Emulate8087"] = "false" })));
+            program = session.Programs.Single().Id;
+            var before = await host.GetDisassemblyAsync(new(session.Id, program, address, 1));
+            Assert.That(before.Items[0].Text, Does.Contain("int"));
+            var properties = await host.GetProgramPropertiesAsync(new(session.Id, program));
+            SetProgramPropertiesRequest Set(string value) => new(session.Id, program, properties.Platform, null, [], false, null,
+                properties.Revision, new Dictionary<string, string> { ["Emulate8087"] = value });
+            var invalid = Assert.ThrowsAsync<RequestException>(() => host.SetProgramPropertiesAsync(Set("invalid")));
+            Assert.That(invalid!.Code, Is.EqualTo("InvalidProgramProperties"));
+            session = await host.SetProgramPropertiesAsync(Set("true"));
+            Assert.That(Assert.ThrowsAsync<RequestException>(() => host.SetProgramPropertiesAsync(Set("false")))!.Code, Is.EqualTo("StaleRevision"));
+            var after = await host.GetDisassemblyAsync(new(session.Id, program, address, 2));
+            Assert.That(after.Items[1].Text, Does.Contain("fstp"));
+            await host.SaveProjectAsync(new(session.Id, project, session.Revision));
+        }
+        await using var restored = new SessionManager(runtime!, store);
+        Assert.That((await restored.GetProgramPropertiesAsync(new(session.Id, program))).ProcessorOptions!["Emulate8087"], Is.EqualTo("true"));
+        var reopened = await restored.OpenAsync(project);
+        Assert.That((await restored.GetProgramPropertiesAsync(new(reopened.Id, reopened.Programs.Single().Id))).ProcessorOptions!["Emulate8087"], Is.EqualTo("true"));
+    }
+
+    [Test]
+    public async Task PlatformChoicesAreValidatedAndSavedInTheProject()
+    {
+        var path = Path.Combine(directory, $"platform-{Guid.NewGuid():N}.raw");
+        File.WriteAllBytes(path, [0x4E, 0x75]);
+        var catalog = await client.GetFormatsAsync();
+        Assert.That(catalog.PlatformSettings!["amigaOS"].Single().Choices.Select(c => c.Value), Does.Contain("34"));
+        var session = await client.OpenRawAsync(path, new("m68k", "amigaOS", "00001000", "00001000",
+            PlatformOptions: new Dictionary<string, string> { ["Kickstart"] = "33" }));
+        var id = session.Programs.Single().Id;
+        var properties = await client.GetProgramPropertiesAsync(new(session.Id, id));
+        Assert.That(properties.PlatformOptions!["Kickstart"], Is.EqualTo("33"));
+        SetProgramPropertiesRequest Set(string value) => new(session.Id, id, properties.Platform, null, [], false, null,
+            properties.Revision, PlatformOptions: new Dictionary<string, string> { ["Kickstart"] = value });
+        Assert.That(Assert.ThrowsAsync<HostException>(() => client.SetProgramPropertiesAsync(Set("99")))!.Code, Is.EqualTo("InvalidProgramProperties"));
+        session = await client.SetProgramPropertiesAsync(Set("34"));
+        await client.SaveProjectAsync(new(session.Id, path + ".dcproject", session.Revision));
+        var reopened = await client.OpenBinaryAsync(path + ".dcproject");
+        Assert.That((await client.GetProgramPropertiesAsync(new(reopened.Id, reopened.Programs.Single().Id))).PlatformOptions!["Kickstart"], Is.EqualTo("34"));
     }
 
     [Test]
