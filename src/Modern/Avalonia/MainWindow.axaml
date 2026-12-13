@@ -6,76 +6,69 @@
         Title="{Binding WindowTitle}"
         Width="1280" Height="850" MinWidth="800" MinHeight="500"
         DragDrop.AllowDrop="True">
-  <Window.KeyBindings>
-    <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />
-    <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveProjectCommand}" />
-    <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveProjectAsCommand}" />
-    <KeyBinding Gesture="Ctrl+F" Command="{Binding ShowSearchCommand}" />
-    <KeyBinding Gesture="Ctrl+M" Command="{Binding MemoryCommand}" />
-    <KeyBinding Gesture="Ctrl+R" Command="{Binding RefreshCommand}" />
-    <KeyBinding Gesture="F5" Command="{Binding DecompileCommand}" />
-    <KeyBinding Gesture="F10" Command="{Binding NextPhaseCommand}" />
-    <KeyBinding Gesture="F8" Command="{Binding NextSearchResultCommand}" />
-    <KeyBinding Gesture="Shift+F8" Command="{Binding PreviousSearchResultCommand}" />
-  </Window.KeyBindings>
   <Grid RowDefinitions="Auto,Auto,*,Auto">
-    <Menu>
+    <Menu x:Name="CommandsMenu">
       <MenuItem Header="_File">
-        <MenuItem Header="_Open..." Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
-        <MenuItem Header="Op_en As (raw image)..." Command="{Binding OpenRawCommand}" />
-        <MenuItem Header="Open asse_mbler file..." Command="{Binding OpenAssemblerCommand}" />
-        <MenuItem Header="_Save" Command="{Binding SaveProjectCommand}" InputGesture="Ctrl+S" />
-        <MenuItem Header="Save _As..." Command="{Binding SaveProjectAsCommand}" InputGesture="Ctrl+Shift+S" />
-        <MenuItem Header="Close projec_t" Command="{Binding CloseProjectCommand}" />
+        <MenuItem Header="_Open..." Tag="Open" Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
+        <MenuItem Header="Op_en As (raw image)..." Tag="OpenRaw" Command="{Binding OpenRawCommand}" />
+        <MenuItem Header="Open asse_mbler file..." Tag="OpenAssembler" Command="{Binding OpenAssemblerCommand}" />
+        <MenuItem Header="_Save" Tag="SaveProject" Command="{Binding SaveProjectCommand}" InputGesture="Ctrl+S" />
+        <MenuItem Header="Save _As..." Tag="SaveProjectAs" Command="{Binding SaveProjectAsCommand}" InputGesture="Ctrl+Shift+S" />
+        <MenuItem Header="Close projec_t" Tag="CloseProject" Command="{Binding CloseProjectCommand}" />
         <Separator />
-        <MenuItem Header="New script file..." Command="{Binding NewScriptCommand}" />
-        <MenuItem Header="Add _binary file..." Command="{Binding AddBinaryCommand}" />
-        <MenuItem Header="Add _metadata file..." Command="{Binding AddMetadataCommand}" />
-        <MenuItem Header="Add scri_pt file..." Command="{Binding AddScriptCommand}" />
+        <MenuItem Header="New script file..." Tag="NewScript" Command="{Binding NewScriptCommand}" />
+        <MenuItem Header="Add _binary file..." Tag="AddBinary" Command="{Binding AddBinaryCommand}" />
+        <MenuItem Header="Add _metadata file..." Tag="AddMetadata" Command="{Binding AddMetadataCommand}" />
+        <MenuItem Header="Add scri_pt file..." Tag="AddScript" Command="{Binding AddScriptCommand}" />
         <Separator />
-        <MenuItem Header="_Refresh sessions" Command="{Binding RefreshCommand}" />
+        <MenuItem Header="_Refresh sessions" InputGesture="Ctrl+R" Tag="Refresh" Command="{Binding RefreshCommand}" />
         <MenuItem x:Name="RecentFilesMenu" Header="Recent _files" />
         <Separator />
         <MenuItem Header="E_xit" Click="ExitClicked" />
       </MenuItem>
       <MenuItem Header="_Edit">
-        <MenuItem Header="_Find bytes or text..." Command="{Binding ShowSearchCommand}" InputGesture="Ctrl+F" />
-        <MenuItem Header="Next search result" Command="{Binding NextSearchResultCommand}" InputGesture="F8" />
-        <MenuItem Header="Previous search result" Command="{Binding PreviousSearchResultCommand}" InputGesture="Shift+F8" />
-        <MenuItem Header="_Rename procedure" Command="{Binding RenameCommand}" />
-        <MenuItem Header="Apply procedure _signature" Command="{Binding EditSignatureCommand}" />
-        <MenuItem Header="P_roperties" Command="{Binding ProjectPropertiesCommand}" InputGesture="Alt+Enter" />
+        <MenuItem Header="_Structures..." Tag="Structures" Command="{Binding StructuresCommand}" />
+        <MenuItem Header="_Find bytes or text..." Tag="ShowSearch" Command="{Binding ShowSearchCommand}" InputGesture="Ctrl+F" />
+        <MenuItem Header="Next search result" Tag="NextSearchResult" Command="{Binding NextSearchResultCommand}" InputGesture="F8" />
+        <MenuItem Header="Previous search result" Tag="PreviousSearchResult" Command="{Binding PreviousSearchResultCommand}" InputGesture="Shift+F8" />
+        <MenuItem Header="_Rename procedure" Tag="Rename" Command="{Binding RenameCommand}" />
+        <MenuItem Header="Apply procedure _signature" Tag="EditSignature" Command="{Binding EditSignatureCommand}" />
+        <MenuItem Header="P_roperties" Command="{Binding ProjectPropertiesCommand}" InputGesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProjectProperties}}" />
       </MenuItem>
       <MenuItem Header="_View">
-        <MenuItem Header="Procedure _code" Command="{Binding OpenProcedureCommand}" />
-        <MenuItem Header="_Disassembly" Command="{Binding DisassemblyCommand}" />
-        <MenuItem Header="_Memory View" Command="{Binding MemoryCommand}" InputGesture="Ctrl+M" />
-        <MenuItem Header="_Imports" Command="{Binding OpenImportsCommand}" />
-        <MenuItem Header="_Find results" Command="{Binding ShowSearchCommand}" InputGesture="Ctrl+F" />
-        <MenuItem Header="_Call graph" Command="{Binding LoadCallGraphCommand}" />
-        <MenuItem Header="_Resources" Command="{Binding LoadResourcesCommand}" />
-        <MenuItem Header="Find all _procedures" Command="{Binding FindAllProceduresCommand}" />
-        <MenuItem Header="Find _strings..." Command="{Binding FindStringsCommand}" />
-        <MenuItem Header="Show _unscanned fragments" Command="{Binding ShowUnscannedCommand}" />
+        <MenuItem Header="Procedure _code" Tag="OpenProcedure" Command="{Binding OpenProcedureCommand}" />
+        <MenuItem Header="_Disassembly" Tag="Disassembly" Command="{Binding DisassemblyCommand}" />
+        <MenuItem Header="_Memory View" Tag="Memory" Command="{Binding MemoryCommand}" InputGesture="Ctrl+M" />
+        <MenuItem Header="_Imports" Tag="OpenImports" Command="{Binding OpenImportsCommand}" />
+        <MenuItem Header="_Find results" Tag="ShowSearch" Command="{Binding ShowSearchCommand}" InputGesture="Ctrl+F" />
+        <MenuItem Header="_Call graph" Tag="LoadCallGraph" Command="{Binding LoadCallGraphCommand}" />
+        <MenuItem Header="Call _hierarchy" Tag="CallHierarchy" Command="{Binding ShowCallHierarchyCommand}" />
+        <MenuItem Header="_Resources" Tag="LoadResources" Command="{Binding LoadResourcesCommand}" />
+        <MenuItem Header="Find all _procedures" Tag="FindAllProcedures" Command="{Binding FindAllProceduresCommand}" />
+        <MenuItem Header="Find _strings..." Tag="FindStrings" Command="{Binding FindStringsCommand}" />
+        <MenuItem Header="Show _unscanned fragments" Tag="ShowUnscanned" Command="{Binding ShowUnscannedCommand}" />
         <Separator />
-        <MenuItem Header="_Project" Command="{Binding ShowToolCommand}" CommandParameter="Project" />
-        <MenuItem Header="Pro_cedures" Command="{Binding ShowToolCommand}" CommandParameter="Procedures" />
-        <MenuItem Header="Memory _segments" Command="{Binding ShowToolCommand}" CommandParameter="Memory" />
-        <MenuItem Header="_Diagnostics" Command="{Binding ShowToolCommand}" CommandParameter="Diagnostics" />
-        <MenuItem Header="C_onsole" Command="{Binding ShowToolCommand}" CommandParameter="Output" />
+        <MenuItem Header="_Project" Tag="ShowToolProject" Command="{Binding ShowToolCommand}" CommandParameter="Project" />
+        <MenuItem Header="Pro_cedures" Tag="ShowToolProcedures" Command="{Binding ShowToolCommand}" CommandParameter="Procedures" />
+        <MenuItem Header="Memory _segments" Tag="ShowToolMemory" Command="{Binding ShowToolCommand}" CommandParameter="Memory" />
+        <MenuItem Header="_Diagnostics" Tag="ShowToolDiagnostics" Command="{Binding ShowToolCommand}" CommandParameter="Diagnostics" />
+        <MenuItem Header="C_onsole" Tag="ShowToolOutput" Command="{Binding ShowToolCommand}" CommandParameter="Output" />
       </MenuItem>
       <MenuItem Header="_Actions">
-        <MenuItem Header="_Restart" Command="{Binding RestartCommand}" />
-        <MenuItem Header="{Binding NextPhaseText}" Command="{Binding NextPhaseCommand}" InputGesture="F10" />
-        <MenuItem Header="Finish _Decompilation" Command="{Binding DecompileCommand}" InputGesture="F5" />
+        <MenuItem Header="_Restart" Tag="Restart" Command="{Binding RestartCommand}" />
+        <MenuItem Header="{Binding NextPhaseText}" Tag="NextPhase" Command="{Binding NextPhaseCommand}" InputGesture="F10" />
+        <MenuItem Header="Finish _Decompilation" Tag="Decompile" Command="{Binding DecompileCommand}" InputGesture="F5" />
         <Separator />
-        <MenuItem Header="_Cancel analysis" Command="{Binding CancelCommand}" />
+        <MenuItem Header="_Cancel analysis" Tag="Cancel" Command="{Binding CancelCommand}" />
       </MenuItem>
       <MenuItem Header="_Tools">
+        <MenuItem x:Name="OptionsMenu" Header="_Options..." Click="OptionsClicked" />
+        <MenuItem x:Name="BindingsMenu" Header="_Key bindings..." Click="BindingsClicked" />
+        <Separator />
         <MenuItem Header="_Analysis options">
           <MenuItem Header="Extract embedded resources" ToggleType="CheckBox" IsChecked="{Binding ExtractResources}"
                     IsEnabled="{Binding CanEditAnalysisOptions}" />
-          <MenuItem Header="Apply options to project" Command="{Binding SetAnalysisOptionsCommand}" />
+          <MenuItem Header="Apply options to project" Tag="SetAnalysisOptions" Command="{Binding SetAnalysisOptionsCommand}" />
         </MenuItem>
         <MenuItem Header="_Theme">
           <MenuItem Header="System" Click="SystemThemeClicked" />
@@ -84,16 +77,16 @@
         </MenuItem>
       </MenuItem>
       <MenuItem Header="_Windows">
-        <MenuItem Header="_Cascade" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="Cascade" />
-        <MenuItem Header="Tile _Vertically" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="TileVertical" />
-        <MenuItem Header="Tile _Horizontally" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="TileHorizontal" />
-        <MenuItem Header="_Tabbed documents" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="Tabbed" />
-        <MenuItem Header="C_lose All Windows" Command="{Binding CloseAllDocumentsCommand}" />
+        <MenuItem Header="_Cascade" Tag="ArrangeDocumentsCascade" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="Cascade" />
+        <MenuItem Header="Tile _Vertically" Tag="ArrangeDocumentsTileVertical" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="TileVertical" />
+        <MenuItem Header="Tile _Horizontally" Tag="ArrangeDocumentsTileHorizontal" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="TileHorizontal" />
+        <MenuItem Header="_Tabbed documents" Tag="ArrangeDocumentsTabbed" Command="{Binding ArrangeDocumentsCommand}" CommandParameter="Tabbed" />
+        <MenuItem Header="C_lose All Windows" Tag="CloseAllDocuments" Command="{Binding CloseAllDocumentsCommand}" />
         <Separator />
-        <MenuItem Header="_Reset layout" Command="{Binding ResetLayoutCommand}" />
+        <MenuItem Header="_Reset layout" Tag="ResetLayout" Command="{Binding ResetLayoutCommand}" />
       </MenuItem>
       <MenuItem Header="_Help">
-        <MenuItem Header="_About Decompiler..." Command="{Binding AboutCommand}" />
+        <MenuItem Header="_About Decompiler..." Tag="About" Command="{Binding AboutCommand}" />
       </MenuItem>
     </Menu>
     <Border Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Padding="6">

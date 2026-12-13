@@ -20,6 +20,7 @@ public partial class App : Application
             ProceduresTool tool => tool.Workspace.NavigateProcedureCommand,
             SearchTool tool => tool.Workspace.OpenSearchResultCommand,
             ResourcesTool tool => tool.Workspace.OpenResourceCommand,
+            CallBranch branch => branch.NavigateCommand,
             CallGraphTool tool => tool.Workspace.OpenCallGraphProcedureCommand,
             DiagnosticsTool tool => tool.Workspace.NavigateDiagnosticCommand,
             ImportsDocument document => document.NavigateCommand,

@@ -29,10 +29,14 @@ public partial class MainWindow : Window
             if (data.Maximized) WindowState = WindowState.Maximized;
             SetTheme(data.Theme, save: false);
         }
+        paneStyles = preferences?.Data.Styles ?? [];
+        shortcuts = preferences?.Data.Shortcuts ?? [];
+        ApplyPaneStyles();
         DataContextChanged += OnDataContextChanged;
         AddHandler(DragDrop.DragOverEvent, DragOver);
         AddHandler(DragDrop.DropEvent, Drop);
         Closing += (_, _) => SaveWindowPreferences();
+        Closed += (_, _) => Application.Current?.Styles.Remove(overrides);
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -41,6 +45,7 @@ public partial class MainWindow : Window
         model = DataContext as MainViewModel;
         if (model is not null) model.RecentInputs.CollectionChanged += RecentInputsChanged;
         UpdateRecentMenu();
+        ApplyShortcuts();
     }
 
     private void RecentInputsChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateRecentMenu();
@@ -49,7 +54,7 @@ public partial class MainWindow : Window
     {
         RecentFilesMenu.ItemsSource = model?.RecentInputs.Select(item => new MenuItem
         {
-            Header = item.Path,
+            Header = string.Join(" / ", new[] { item.Path }.Concat(item.Fragments ?? [])),
             Command = model.OpenRecentCommand,
             CommandParameter = item
         }).ToArray() ?? [];

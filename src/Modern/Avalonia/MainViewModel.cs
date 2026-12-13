@@ -97,7 +97,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OpenSearchResultCommand = Command(OpenSearchResultAsync, () => SelectedSearchHit is not null);
         NextSearchResultCommand = Command(() => NavigateSearchResultAsync(1), () => SearchHits.Count > 0);
         PreviousSearchResultCommand = Command(() => NavigateSearchResultAsync(-1), () => SearchHits.Count > 0);
-        LoadCallGraphCommand = Command(LoadCallGraphAsync, () => SelectedProgram is not null && SelectedSession?.AnalysisStage == AnalysisStage.Completed);
+        LoadCallGraphCommand = Command(LoadCallGraphAsync, () => SelectedProgram is not null && SelectedSession?.AnalysisStage >= AnalysisStage.Scanned);
         MoreCallGraphCommand = Command(MoreCallGraphAsync, () => callGraphOffset is not null);
         OpenCallGraphProcedureCommand = Command(OpenCallGraphProcedureAsync, () => SelectedCallGraphNode is not null);
         LoadResourcesCommand = Command(LoadResourcesAsync, () => SelectedProgram is not null);
@@ -523,7 +523,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         NotifyCommands();
         if (selection is not null && refreshResults)
         {
-            ClearProgramViews();
+            ClearProgramViews(keepHierarchy: selection.AnalysisStage >= AnalysisStage.Scanned);
             await LoadResultsAsync(selection);
         }
         foreach (var document in factory.OpenDocuments)
@@ -557,11 +557,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task OpenInputAsync(RecentInput input)
     {
-        var session = input.Assembler is { } assembler
-            ? await client.OpenAssemblerAsync(input.Path, assembler, input.AssemblerLoadAddress, token)
-            : input.Raw is null
-                ? await client.OpenBinaryAsync(input.Path, token)
-                : await client.OpenRawAsync(input.Path, input.Raw, token);
+        SessionInfo session;
+        while (true)
+        {
+            var result = await client.OpenOrBrowseAsync(new(input.Path, input.Raw, input.Assembler,
+                input.AssemblerLoadAddress, input.Fragments), token);
+            if (result.Session is { } opened)
+            {
+                session = opened;
+                break;
+            }
+            var fragment = await Dialogs.SelectArchiveMemberAsync(input.Fragments?.LastOrDefault() ?? Path.GetFileName(input.Path),
+                result.Entries ?? throw new InvalidDataException("Missing archive listing."));
+            if (fragment is null) return;
+            input = input with { Fragments = [.. input.Fragments ?? [], fragment] };
+        }
         Sessions.Add(session);
         SynchronizeProjectTree();
         SelectedSession = session;
@@ -670,6 +680,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (SelectedProgram is { } selected)
             await LoadProjectProgramAsync(session, selected);
         UpdateOutputNodes(session, outputs);
+        await RefreshHierarchyAsync();
         foreach (var document in factory.OpenDocuments)
             if (document.SessionId == session.Id && document.Revision != session.Revision && document.Reload is { } reload)
                 await reload(session);
@@ -1262,6 +1273,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         CallGraphText = "";
         callGraphOffset = 0;
         await ReadCallGraphPageAsync(0);
+        ResetHierarchy();
+        NotifyCommands();
         factory.ShowTool("CallGraph");
     }
 
@@ -1276,8 +1289,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             new(session.Id, program.Id, offset, ExpectedRevision: session.Revision), token);
         if (SelectedSession?.Id != session.Id || SelectedSession.Revision != session.Revision)
             return;
+        if (SelectedProgram?.Id != program.Id) return;
+        var loaded = CallGraphNodes.Select(node => node.ProcedureId).ToHashSet();
         foreach (var node in page.Nodes)
-            if (!CallGraphNodes.Any(existing => existing.ProcedureId == node.ProcedureId))
+            if (loaded.Add(node.ProcedureId))
                 CallGraphNodes.Add(node);
         foreach (var edge in page.Edges)
             if (graphEdges.Add(edge)) CallGraphEdges.Add(edge);
@@ -1408,8 +1423,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await LoadDisassemblyAsync(session, program, location);
     }
 
-    private void ClearProgramViews()
+    private void ClearProgramViews(bool keepHierarchy = false)
     {
+        if (!keepHierarchy) ResetHierarchy();
         ++searchGeneration;
         Address = "";
         SelectedRegion = null;

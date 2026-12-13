@@ -7,6 +7,9 @@
   <Application.Styles>
     <FluentTheme />
     <DockFluentTheme />
+    <Style Selector="ListBox.disassembly">
+      <Setter Property="FontFamily" Value="monospace" />
+    </Style>
     <Style Selector="TextBox.code">
       <Setter Property="FontFamily" Value="monospace" />
       <Setter Property="FontSize" Value="13" />
@@ -31,14 +34,16 @@
           <Button Classes="compact" Content="Refresh" Command="{Binding Workspace.RefreshCommand}" />
           <Button Classes="compact" Content="Collapse" Command="{Binding Workspace.CollapseProjectCommand}" />
         </StackPanel>
-        <TreeView Grid.Row="1" ItemsSource="{Binding Workspace.ProjectNodes}"
+        <TreeView Classes="browser" Grid.Row="1" ItemsSource="{Binding Workspace.ProjectNodes}"
                   SelectedItem="{Binding Workspace.SelectedProjectNode}"
                   IsEnabled="{Binding !Workspace.IsBusy}" AutomationProperties.Name="Project browser" DoubleTapped="OpenItemDoubleTapped">
           <TreeView.ContextMenu>
             <ContextMenu>
               <MenuItem Header="Open" Command="{Binding Workspace.OpenProjectNodeCommand}" />
-              <MenuItem Header="Properties" Command="{Binding Workspace.ProjectPropertiesCommand}" InputGesture="Alt+Enter" />
+              <MenuItem Header="Properties" Command="{Binding Workspace.ProjectPropertiesCommand}" InputGesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProjectProperties}}" />
               <MenuItem Header="Program properties..." Command="{Binding Workspace.EditProgramPropertiesCommand}" />
+              <MenuItem Header="Create segment..." Command="{Binding Workspace.CreateSegmentCommand}" />
+              <MenuItem Header="Edit segment..." Command="{Binding Workspace.EditSegmentCommand}" />
               <MenuItem Header="Load symbols..." Command="{Binding Workspace.LoadSymbolsCommand}" />
               <Separator />
               <MenuItem Header="Go to address" Command="{Binding Workspace.MemoryCommand}" />
@@ -52,15 +57,15 @@
               <MenuItem Header="Add metadata file..." Command="{Binding Workspace.AddMetadataCommand}" />
               <MenuItem Header="Add script file..." Command="{Binding Workspace.AddScriptCommand}" />
               <MenuItem Header="New script file..." Command="{Binding Workspace.NewScriptCommand}" />
-              <MenuItem Header="Remove from project" Command="{Binding Workspace.RemoveProjectInputCommand}" InputGesture="Delete" />
+              <MenuItem Header="Remove from project" Command="{Binding Workspace.RemoveProjectInputCommand}" InputGesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProjectRemove}}" />
               <Separator />
               <MenuItem Header="Collapse all" Command="{Binding Workspace.CollapseProjectCommand}" />
             </ContextMenu>
           </TreeView.ContextMenu>
           <TreeView.KeyBindings>
-            <KeyBinding Gesture="Enter" Command="{Binding Workspace.OpenProjectNodeCommand}" />
-            <KeyBinding Gesture="Delete" Command="{Binding Workspace.RemoveProjectInputCommand}" />
-            <KeyBinding Gesture="Alt+Enter" Command="{Binding Workspace.ProjectPropertiesCommand}" />
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProjectOpen}}" Command="{Binding Workspace.OpenProjectNodeCommand}" />
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProjectRemove}}" Command="{Binding Workspace.RemoveProjectInputCommand}" />
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProjectProperties}}" Command="{Binding Workspace.ProjectPropertiesCommand}" />
           </TreeView.KeyBindings>
           <TreeView.Styles>
             <Style Selector="TreeViewItem" x:DataType="vm:ProjectNode">
@@ -93,10 +98,10 @@
         <Button Grid.Column="2" Classes="compact" Content="Segment" Command="{Binding Workspace.SortProceduresCommand}" CommandParameter="Segment"
                 HorizontalAlignment="Stretch" AutomationProperties.Name="Sort by segment" />
       </Grid>
-      <ListBox Grid.Row="3" ItemsSource="{Binding Workspace.FilteredProcedures}" SelectedItem="{Binding Workspace.SelectedProcedure}"
+      <ListBox Classes="workspace" Grid.Row="3" ItemsSource="{Binding Workspace.FilteredProcedures}" SelectedItem="{Binding Workspace.SelectedProcedure}"
                AutomationProperties.Name="Procedure list" DoubleTapped="OpenItemDoubleTapped">
         <ListBox.KeyBindings>
-          <KeyBinding Gesture="Enter" Command="{Binding Workspace.NavigateProcedureCommand}" />
+          <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProcedureOpen}}" Command="{Binding Workspace.NavigateProcedureCommand}" />
         </ListBox.KeyBindings>
         <ListBox.ContextMenu>
           <ContextMenu>
@@ -144,7 +149,7 @@
           </ComboBox.ItemTemplate>
         </ComboBox>
         <Button Grid.Row="1" Content="Load memory map" Command="{Binding Workspace.MemoryMapCommand}" Margin="0,8" />
-        <ListBox Grid.Row="2" ItemsSource="{Binding Workspace.MemoryRegions}" SelectedItem="{Binding Workspace.SelectedRegion}">
+        <ListBox Classes="workspace" Grid.Row="2" ItemsSource="{Binding Workspace.MemoryRegions}" SelectedItem="{Binding Workspace.SelectedRegion}">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="protocol:MemoryRegionInfo">
               <StackPanel>
@@ -167,7 +172,7 @@
         <Grid ColumnDefinitions="*,Auto">
           <TextBox Text="{Binding Workspace.SearchQuery}" PlaceholderText="UTF-8 text or hex: bytes"
                    AutomationProperties.Name="Memory search query">
-            <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding Workspace.SearchMemoryCommand}" /></TextBox.KeyBindings>
+            <TextBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.Search}}" Command="{Binding Workspace.SearchMemoryCommand}" /></TextBox.KeyBindings>
           </TextBox>
           <Button Grid.Column="1" Classes="compact" Content="Search" Command="{Binding Workspace.SearchMemoryCommand}" Margin="6,0,0,0" />
         </Grid>
@@ -183,11 +188,11 @@
           <TextBlock Grid.Column="2" Text="Type" FontWeight="SemiBold" />
           <TextBlock Grid.Column="3" Text="Details" FontWeight="SemiBold" />
         </Grid>
-        <ListBox Grid.Row="3" ItemsSource="{Binding Workspace.SearchHits}" SelectionMode="Multiple,Toggle"
+        <ListBox Classes="workspace" Grid.Row="3" ItemsSource="{Binding Workspace.SearchHits}" SelectionMode="Multiple,Toggle"
                  SelectedItem="{Binding Workspace.SelectedSearchHit}" SelectedItems="{Binding Workspace.SelectedSearchItems}"
                  AutomationProperties.Name="{Binding Workspace.SearchTitle}" DoubleTapped="OpenItemDoubleTapped">
           <ListBox.KeyBindings>
-            <KeyBinding Gesture="Enter" Command="{Binding Workspace.OpenSearchResultCommand}" />
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.SearchOpen}}" Command="{Binding Workspace.OpenSearchResultCommand}" />
           </ListBox.KeyBindings>
           <ListBox.ContextMenu>
             <ContextMenu>
@@ -224,39 +229,92 @@
         </WrapPanel>
       </Grid>
     </DataTemplate>
-    <DataTemplate DataType="{x:Type vm:CallGraphTool}" x:DataType="vm:CallGraphTool">
-      <Grid RowDefinitions="Auto,*,Auto" Margin="8">
-        <Button Content="Load call graph" Command="{Binding Workspace.LoadCallGraphCommand}" />
-        <Grid Grid.Row="1" ColumnDefinitions="240,5,*" Margin="0,8">
-        <ListBox ItemsSource="{Binding Workspace.CallGraphNodes}"
-                 SelectedItem="{Binding Workspace.SelectedCallGraphNode}" Margin="0,8"
-                 AutomationProperties.Name="Call graph procedures" DoubleTapped="OpenItemDoubleTapped">
+    <DataTemplate DataType="{x:Type vm:CallBranch}" x:DataType="vm:CallBranch">
+      <Grid RowDefinitions="Auto,*">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Classes="compact" Content="More" Command="{Binding MoreCommand}"
+                  IsVisible="{Binding HasMore}" />
+          <TextBlock Classes="paneHeader" Text="{Binding Heading}" />
+        </DockPanel>
+        <ListBox Grid.Row="1" Classes="workspace" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}"
+                 AutomationProperties.Name="{Binding Heading}" DoubleTapped="OpenItemDoubleTapped">
+          <ListBox.KeyBindings>
+            <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.GraphFollow}}" Command="{Binding NavigateCommand}" />
+          </ListBox.KeyBindings>
           <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="protocol:CallGraphNode">
-              <StackPanel Orientation="Horizontal" Spacing="10">
-                <TextBlock Text="{Binding Address}" FontFamily="monospace" Opacity="0.6" />
-                <TextBlock Text="{Binding Name}" />
-              </StackPanel>
+            <DataTemplate x:DataType="vm:CallLink">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding Target.Name}" FontWeight="{Binding Weight}" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Target.Name}" />
+                <TextBlock Grid.Column="1" Text="{Binding Target.Address}" FontFamily="monospace" Opacity="0.7" />
+              </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <GridSplitter Grid.Column="1" ResizeDirection="Columns" VerticalAlignment="Stretch" />
-        <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-          <vm:CallGraphControl Nodes="{Binding Workspace.CallGraphNodes}" Edges="{Binding Workspace.CallGraphEdges}"
-                               SelectedNode="{Binding Workspace.SelectedCallGraphNode}" OpenCommand="{Binding Workspace.OpenCallGraphProcedureCommand}"
-                               AutomationProperties.Name="Navigable procedure call graph" />
-        </ScrollViewer>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:CallGraphTool}" x:DataType="vm:CallGraphTool">
+      <Grid>
+        <Grid RowDefinitions="Auto,*,Auto" Margin="8" IsVisible="{Binding !Workspace.ShowingHierarchy}">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Button Content="Load call graph" Command="{Binding Workspace.LoadCallGraphCommand}" />
+            <Button Content="Show call hierarchy" Command="{Binding Workspace.ShowCallHierarchyCommand}" />
+          </StackPanel>
+          <Grid Grid.Row="1" ColumnDefinitions="240,5,*" Margin="0,8">
+            <ListBox Classes="workspace" ItemsSource="{Binding Workspace.CallGraphNodes}"
+                     SelectedItem="{Binding Workspace.SelectedCallGraphNode}" Margin="0,8"
+                     AutomationProperties.Name="Call graph procedures" DoubleTapped="OpenItemDoubleTapped">
+              <ListBox.KeyBindings>
+                <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.GraphOpen}}" Command="{Binding Workspace.OpenCallGraphProcedureCommand}" />
+              </ListBox.KeyBindings>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="protocol:CallGraphNode">
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Text="{Binding Address}" FontFamily="monospace" Opacity="0.6" />
+                    <TextBlock Text="{Binding Name}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <GridSplitter Grid.Column="1" ResizeDirection="Columns" VerticalAlignment="Stretch" />
+            <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <vm:CallGraphControl Nodes="{Binding Workspace.CallGraphNodes}" Edges="{Binding Workspace.CallGraphEdges}"
+                                   SelectedNode="{Binding Workspace.SelectedCallGraphNode}" OpenCommand="{Binding Workspace.OpenCallGraphProcedureCommand}"
+                                   AutomationProperties.Name="Navigable procedure call graph" />
+            </ScrollViewer>
+          </Grid>
+          <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6">
+            <Button Content="Open source" Command="{Binding Workspace.OpenCallGraphProcedureCommand}" />
+            <Button Content="More nodes" Command="{Binding Workspace.MoreCallGraphCommand}" />
+          </StackPanel>
         </Grid>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6">
-          <Button Content="Open source" Command="{Binding Workspace.OpenCallGraphProcedureCommand}" />
-          <Button Content="More nodes" Command="{Binding Workspace.MoreCallGraphCommand}" />
-        </StackPanel>
+        <Grid IsVisible="{Binding Workspace.ShowingHierarchy}" ColumnDefinitions="*,5,*,5,*" Margin="6">
+          <ContentControl Content="{Binding Workspace.Callers}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+          <GridSplitter Grid.Column="1" ResizeDirection="Columns" VerticalAlignment="Stretch" />
+          <ScrollViewer Grid.Column="2">
+            <StackPanel Margin="8,0" Spacing="5">
+              <WrapPanel>
+                <Button Classes="compact" Content="Back" Command="{Binding Workspace.CallBackCommand}" />
+                <Button Classes="compact" Content="Forward" Command="{Binding Workspace.CallForwardCommand}" />
+                <Button Classes="compact" Content="Whole graph" Command="{Binding Workspace.LoadCallGraphCommand}" />
+              </WrapPanel>
+              <Button Command="{Binding Workspace.OpenFocusedCallCommand}" ToolTip.Tip="Open procedure source"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                <TextBlock Text="{Binding Workspace.Hierarchy.Focus.Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              </Button>
+              <TextBlock Text="{Binding Workspace.Hierarchy.Focus.Address, TargetNullValue=External}" FontFamily="monospace" />
+              <TextBlock Text="{Binding Workspace.Hierarchy.Signature}" TextWrapping="Wrap" />
+            </StackPanel>
+          </ScrollViewer>
+          <GridSplitter Grid.Column="3" ResizeDirection="Columns" VerticalAlignment="Stretch" />
+          <ContentControl Grid.Column="4" Content="{Binding Workspace.Callees}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+        </Grid>
       </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:ResourcesTool}" x:DataType="vm:ResourcesTool">
       <Grid RowDefinitions="Auto,*,Auto" Margin="8">
         <Button Content="Load resources" Command="{Binding Workspace.LoadResourcesCommand}" />
-        <ListBox Grid.Row="1" ItemsSource="{Binding Workspace.Resources}"
+        <ListBox Classes="workspace" Grid.Row="1" ItemsSource="{Binding Workspace.Resources}"
                  SelectedItem="{Binding Workspace.SelectedResource}" Margin="0,8"
                  AutomationProperties.Name="Program resources" DoubleTapped="OpenItemDoubleTapped">
           <ListBox.ItemTemplate>
@@ -276,7 +334,7 @@
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:DiagnosticsTool}" x:DataType="vm:DiagnosticsTool">
       <Grid RowDefinitions="*,Auto">
-        <ListBox ItemsSource="{Binding Workspace.Diagnostics}" SelectedItem="{Binding Workspace.SelectedDiagnostic}" Margin="8"
+        <ListBox Classes="workspace" ItemsSource="{Binding Workspace.Diagnostics}" SelectedItem="{Binding Workspace.SelectedDiagnostic}" Margin="8"
                  AutomationProperties.Name="Analysis diagnostics" DoubleTapped="OpenItemDoubleTapped">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="protocol:DiagnosticInfo">
@@ -305,7 +363,7 @@
           <Button Classes="compact" Content="Forward" Command="{Binding ForwardCommand}" AutomationProperties.Name="Memory navigation forward" Margin="0,0,8,0" />
           <TextBlock Text="Address" VerticalAlignment="Center" Margin="0,0,4,0" />
           <TextBox Text="{Binding Address}" FontFamily="monospace" MinWidth="140" AutomationProperties.Name="Memory address">
-            <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding GoCommand}" /></TextBox.KeyBindings>
+            <TextBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.MemoryGo}}" Command="{Binding GoCommand}" /></TextBox.KeyBindings>
           </TextBox>
           <Button Classes="compact" Content="Go" Command="{Binding GoCommand}" Margin="4,0" />
           <Button Classes="compact" Content="Previous page" Command="{Binding PreviousPageCommand}" Margin="0,0,4,0" />
@@ -348,10 +406,10 @@
                                  AutomationProperties.Name="Addressed hexadecimal and text memory">
                 <vm:HexViewControl.ContextMenu>
                   <ContextMenu>
-                    <MenuItem Header="Copy" Command="{Binding CopyCommand}" InputGesture="Ctrl+C" />
+                    <MenuItem Header="Copy" Command="{Binding CopyCommand}" InputGesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.MemoryCopy}}" />
                     <MenuItem Header="Go to address" Command="{Binding GoToPointerCommand}" />
                     <MenuItem Header="Mark procedure entry" Command="{Binding MarkProcedureCommand}" />
-                    <MenuItem Header="Mark type..." Command="{Binding MarkTypeCommand}" InputGesture="Ctrl+T" />
+                    <MenuItem Header="Mark type..." Command="{Binding MarkTypeCommand}" InputGesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.MarkType}}" />
                     <MenuItem Header="Edit signature..." Command="{Binding EditProcedureCommand}" />
                     <MenuItem Header="Find selected pattern..." Command="{Binding FindPatternCommand}" />
                     <MenuItem Header="Find what points here" Command="{Binding FindReferencesCommand}" />
@@ -359,15 +417,15 @@
                   </ContextMenu>
                 </vm:HexViewControl.ContextMenu>
                 <vm:HexViewControl.KeyBindings>
-                  <KeyBinding Gesture="Ctrl+C" Command="{Binding CopyCommand}" />
-                  <KeyBinding Gesture="Ctrl+T" Command="{Binding MarkTypeCommand}" />
+                  <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.MemoryCopy}}" Command="{Binding CopyCommand}" />
+                  <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.MarkType}}" Command="{Binding MarkTypeCommand}" />
                 </vm:HexViewControl.KeyBindings>
               </vm:HexViewControl>
             </ScrollViewer>
             <GridSplitter Grid.Row="2" ResizeDirection="Rows" HorizontalAlignment="Stretch" />
             <TextBlock Grid.Row="3" Classes="paneHeader" Text="Disassembly" />
-            <ListBox Grid.Row="4" ItemsSource="{Binding Instructions}" SelectedItem="{Binding SelectedInstruction}"
-                     AutomationProperties.Name="Synchronized memory disassembly" FontFamily="monospace">
+            <ListBox Classes="disassembly" Grid.Row="4" ItemsSource="{Binding Instructions}" SelectedItem="{Binding SelectedInstruction}"
+                     AutomationProperties.Name="Synchronized memory disassembly">
               <ListBox.ContextMenu>
                 <ContextMenu>
                   <MenuItem Header="Copy" Command="{Binding CopyInstructionCommand}" />
@@ -376,7 +434,7 @@
                   <MenuItem Header="Mark call as terminating..." Command="{Binding CallSiteCommand}" />
                 </ContextMenu>
               </ListBox.ContextMenu>
-              <ListBox.KeyBindings><KeyBinding Gesture="Ctrl+C" Command="{Binding CopyInstructionCommand}" /></ListBox.KeyBindings>
+              <ListBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.CopyInstruction}}" Command="{Binding CopyInstructionCommand}" /></ListBox.KeyBindings>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="protocol:InstructionInfo">
                   <StackPanel>
@@ -389,7 +447,8 @@
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="protocol:InstructionPart">
                             <Panel>
-                              <TextBlock Text="{Binding Text}" IsVisible="{Binding Target, Converter={x:Static ObjectConverters.IsNull}}" />
+                              <TextBlock Text="{Binding Text}" Classes.opcode="{Binding Kind, Converter={x:Static vm:MainWindow.IsOpcode}}"
+                                         IsVisible="{Binding Target, Converter={x:Static ObjectConverters.IsNull}}" />
                               <Button Classes="link" Content="{Binding Text}" Padding="0" Background="Transparent" BorderThickness="0"
                                       Foreground="DeepSkyBlue" IsVisible="{Binding Target, Converter={x:Static ObjectConverters.IsNotNull}}"
                                       ToolTip.Tip="{Binding Target}"
@@ -442,7 +501,7 @@
               <TextBox Classes="code" IsVisible="{Binding IsText}" Text="{Binding PreviewText}" IsReadOnly="True" AcceptsReturn="True"
                        TextWrapping="NoWrap" AutomationProperties.Name="Resource text"
                        ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-              <ListBox IsVisible="{Binding IsTable}" ItemsSource="{Binding Entries}" AutomationProperties.Name="Resource entries">
+              <ListBox Classes="workspace" IsVisible="{Binding IsTable}" ItemsSource="{Binding Entries}" AutomationProperties.Name="Resource entries">
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="protocol:ResourceEntry">
                     <Grid ColumnDefinitions="200,*">
@@ -477,9 +536,9 @@
           <Button Grid.Column="2" Classes="compact" Content="Name" FontWeight="SemiBold" Command="{Binding SortCommand}" CommandParameter="Name"
                   Background="Transparent" AutomationProperties.Name="Sort imports by name" />
         </Grid>
-        <ListBox Grid.Row="1" ItemsSource="{Binding Imports}" SelectedItem="{Binding SelectedImport}" AutomationProperties.Name="Program imports"
+        <ListBox Classes="workspace" Grid.Row="1" ItemsSource="{Binding Imports}" SelectedItem="{Binding SelectedImport}" AutomationProperties.Name="Program imports"
                  DoubleTapped="OpenItemDoubleTapped">
-          <ListBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding NavigateCommand}" /></ListBox.KeyBindings>
+          <ListBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ImportOpen}}" Command="{Binding NavigateCommand}" /></ListBox.KeyBindings>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="protocol:ImportInfo">
               <Grid ColumnDefinitions="180,180,*">
@@ -506,7 +565,7 @@
         <TextBox Grid.Row="1" Classes="code" Text="{Binding Text, Mode=TwoWay}" IsReadOnly="{Binding !IsEditable}"
                  AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" AutomationProperties.Name="Project file text"
                  ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto">
-          <TextBox.KeyBindings><KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" /></TextBox.KeyBindings>
+          <TextBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.FileSave}}" Command="{Binding SaveCommand}" /></TextBox.KeyBindings>
         </TextBox>
       </Grid>
     </DataTemplate>
@@ -517,7 +576,7 @@
           <Button Classes="compact" Content="Forward" Command="{Binding ForwardCommand}" AutomationProperties.Name="Code navigation forward" Margin="0,0,8,0" />
           <TextBlock Text="Address" VerticalAlignment="Center" Margin="0,0,4,0" />
           <TextBox Text="{Binding Address}" FontFamily="monospace" MinWidth="140" AutomationProperties.Name="Code view address">
-            <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding GoCommand}" /></TextBox.KeyBindings>
+            <TextBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.CodeGo}}" Command="{Binding GoCommand}" /></TextBox.KeyBindings>
           </TextBox>
           <Button Classes="compact" Content="Go" Command="{Binding GoCommand}" Margin="4,0" />
           <Button Classes="compact" Content="View code" Command="{Binding ViewCodeCommand}" Margin="0,0,4,0" />

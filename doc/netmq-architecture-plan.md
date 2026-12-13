@@ -148,7 +148,11 @@ The declaration, comment, and block-label rules of the Forms
 including the anchor-address rule of the code view, are now
 `Reko.Core.UserDeclarations`. The block traversal of `CfgGraphGenerator` is now
 `Reko.Core.Graphs.ProcedureFlowGraph`. The Forms interactors call these shared
-classes. The `MixedCodeDataModel`/`NestedTextModel` layout of the combined code
+classes. The Forms call navigator and host share
+`Reko.Core.Graphs.CallGraph.ReferencedProcedures` to find call targets in
+instructions, including imported procedures. The host resolves direct callers
+and callees for Avalonia and MCP in `callgraph.hierarchy`.
+The `MixedCodeDataModel`/`NestedTextModel` layout of the combined code
 view and its scroll synchronization run in the host (`codeView.*` requests), so
 frontends only page and draw lines.
 The search-result renderings of `AddressSearchResult` (`CodeSearchDetails`,
@@ -174,29 +178,32 @@ and the Forms pane, resource, search, procedure, and dialog implementations.
 | Forms surface | Current Modern implementation | Remaining parity work |
 | --- | --- | --- |
 | Main workspace | Project/procedure tools on the left; document tabs centrally; Diagnostics, Find results, Call graph, Console below; floating panes; Forms File/Windows/Help menus including Save, Save As, Close project, New script, assembler input, Cascade/Tile (Dock MDI), Close All Windows, About; window title; light/dark/system themes; persisted window, full dock layout, pinned/floating tools, document mode and reopened documents | None for this surface |
-| Project browser | Forms hierarchy: project inputs, program architecture/platform, segments with paged procedures and global variables, resources, imports, call graph and outputs; Enter/double-click activation; properties; program properties (platform, heuristics, output policy, on-load script); script editing; Load symbols; procedure context commands (go to address, what points here, call hierarchy, rename, signature, register values); recent inputs and file drop; add/remove of original and added binary, metadata and script inputs before analysis | None for this surface. Forms Create/Edit Segment commands discard their input and are intentionally not ported |
+| Project browser | Forms hierarchy: project inputs, program architecture/platform, segments with paged procedures and global variables, resources, imports, call graph and outputs; Enter/double-click activation; properties; program properties (platform, heuristics, output policy, on-load script); script editing; Load symbols; procedure context commands (go to address, what points here, call hierarchy, rename, signature, register values); recent inputs and file drop; add/remove of original and added binary, metadata and script inputs before analysis | None for this surface. See Types/dialogs for segment previews |
 | Project save/load | Open Reko projects; revision-checked Save and Save As through ProjectSaver, including safe in-place overwrite that rebases pending edits and fingerprints; shared close that deletes host caches | Assembler sessions cannot be saved because the engine project loader lacks assembler inputs |
 | Procedures | Paged list with host-side name/address filtering, root/leaf call-graph filters and address/name/segment sorting; segment column; code/memory/disassembly navigation; rename; Edit Procedure dialog (name, signature with host validation, decompile flag, characteristics, varargs parser); debug tracing `(D)`; what points here, call hierarchy and register values; control flow graph in the code view | None for this surface |
 | Memory View | One workspace per program: whole-image code/data/unknown map with zoom and location marker; addressed hex/text rows shaded by classification with procedure labels and mouse/keyboard byte-range selection; synchronized disassembly with links, architecture choice, PC-relative and base-instruction rendering; ASCII/code-data/heat-map visualizers; bounded pages with previous/next and back/forward history | None for this surface |
 | Memory/disassembly editing | Copy (typed data dump), follow pointer, mark procedure entry, mark Hungarian types, edit signature at procedure starts, find selected pattern, text encoding; per-instruction register values and terminating call sites; declarations, comments and block labels from the code view; all edits shared, persisted, saved and replayed at their analysis stage | Annotations (a no-op in Windows Forms) and jump tables |
 | Decompiled documents | Forms combined code view as host-side virtual documents of the whole program: the mixed code/data listing of the image map (comments, procedure labels, one line per instruction, 16-byte data rows) beside the code of every procedure and typed global in address order, or a segment's globals; both panes are paged on demand and scrolled in step by the Forms node-and-fraction mapping; engine-styled spans with clickable address/procedure links, mirrored selection, back/forward and address navigation; code/control-graph switching; Open in new tab, Edit declaration (validated live), Edit comment, Edit label, Copy, Text encoding; C-colored output files | None for this surface. A procedure split by data is shown once in the code pane, where Forms repeats it for each fragment |
-| Graphs | Clickable call-graph nodes and directed edges; keyboard navigation; accessible companion procedure list; control flow graphs of procedures with layered layout, loop edges, block code, zoom (Ctrl+wheel, +, -, Ctrl+0) and keyboard navigation along edges | Callers/callees-focused call-graph views |
+| Graphs | Clickable call-graph nodes and directed edges, keyboard navigation and companion procedure list after scanning; Forms-style three-column call navigator with independently paged callers and callees, external targets, visited markers, Back/Forward and source navigation; revision-checked focused queries shared with MCP (`reko_call_hierarchy`); control flow graphs of procedures with layered layout, loop edges, block code, zoom (Ctrl+wheel, +, -, Ctrl+0) and keyboard navigation along edges | None for this surface |
 | Resources/imports | Hierarchical loader resources; resource documents with an engine-decoded preview (BMP/ICO/cursor/PNG/GIF/JPEG images, manifests and text, string and message tables, version information, icon and cursor groups, accelerators, menus and dialogs as RC listings, WAVE audio details), a hex/ASCII tab and Save as; imports with address/module/name column sorting (click again to reverse), ordinal names resolved by the dynamic linker, and memory navigation | Resource editing (Windows Forms only views resources) |
 | Search | One Forms-style results window for every search: bounded UTF-8/hex search, byte patterns, Find strings (character size, string kind, minimum length, search areas by segment or address range with a remembered area list), Find all procedures, Show unscanned fragments and Find what points here (one or several selected addresses); Program/Address/Type/Details columns colored by classification; View as code/strings/data; multi-selection Mark procedure entry, Mark type and Mark selection as strings, replayed like other edits; paged results with F8/Shift+F8 navigation; full-project procedure filtering | None for this surface |
 | Diagnostics/output | Address navigation, severity/location/message list and activity console | Diagnostic filters and additional code/file location navigators |
 | Analysis | Forms phases as persisted jobs: Next Phase (scan, data flow analysis, type reconstruction and structuring), Finish Decompilation and Restart, which keeps every user edit by replaying it before the next scan; cooperative cancellation, resource extraction option | Additional program/processor/platform options |
-| Types/dialogs | Raw-image settings; assembler input with architecture and load address; program properties; Edit Procedure; procedure and register-value dialogs; procedure C declarations and C global variable declarations from the code view; Hungarian type marking; text encoding; About | Type and structure editors, segment editing, symbol-source configuration, archive browsing, user preferences and key bindings |
+| Types/dialogs | Raw-image settings; assembler input with architecture and load address; program properties; Edit Procedure; procedure and register-value dialogs; procedure C declarations and C global variable declarations from the code view; Hungarian type marking with live host preview in memory and search results; Structures editor with offset-sorted field and declaration preview; Create/Edit segment dialogs; Load symbols with automatic, configured or custom host-installed sources; nested archive tree selection with recent files and project save/reopen; Tools options for pane fonts and colors, searchable global and pane key bindings with local persistence and reset; text encoding; About | None for this surface. As in Forms, structure and segment drafts do not modify the project and loaded symbols are for display. The bundled symbol sources are placeholders |
+
+The [MCP dialog tools](../src/Modern/Mcp/DecompilerTools.Dialogs.cs) use the
+same host operations for archive selection, symbols, type and structure
+previews, segment inspection, assembler input, program and procedure settings,
+register assumptions, call sites and text encoding. Project edits use session
+revisions. Avalonia appearance settings and shortcuts stay local.
 
 Remaining Phase 3 work, collected from the table and the phase goals:
 
-- Graphs: callers/callees-focused call-graph views.
 - Resources: resource editing. Windows Forms only views resources, so this is
   beyond parity; audio playback is also not offered.
 - Diagnostics/output: diagnostic filters and the additional code and file
   location navigators.
 - Analysis: the remaining program, processor and platform options.
-- Types/dialogs: type and structure editors, segment editing, symbol-source
-  configuration, archive browsing, user preferences and key bindings.
 - Memory/disassembly editing: jump tables.
 - Project save/load: saving assembler sessions, which needs engine project
   loader support for assembler inputs.
@@ -212,6 +219,8 @@ a 4 MiB input. They also cover the Forms analysis phases with restart and edit
 replay across host restarts, whole-program code views read completely and
 synchronized in both directions (including by scrolling the real scroll
 viewer), and a 262,144-line listing of a 4 MiB image served in bounded pages.
+Graph tests cover off-page navigation, 210 callees, repeated calls, external
+targets in a PE image, history, shared renames and MCP queries over stdio.
 These checks do not certify full desktop accessibility, graph scaling, or
 Windows Forms parity. The pending items remain Phase 3 requirements, not
 features excluded by redefining the phase.

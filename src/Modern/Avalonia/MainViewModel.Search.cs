@@ -59,7 +59,8 @@ public sealed partial class MainViewModel
         }, () => HasAddressSelection() && IsCodeView);
         MarkSearchTypeCommand = Command(async () =>
         {
-            var type = await Dialogs.PromptAsync("Mark type", "Hungarian-notation type for the selected results (for example i32, pch, ab)", "");
+            var type = await Dialogs.MarkTypeAsync("Hungarian type for the selected results (i32, pch, ab)",
+                value => client.CheckTypeAsync(value, token));
             if (string.IsNullOrWhiteSpace(type)) return;
             var (session, program) = SearchTarget();
             await client.MarkTypesAsync(new(session.Id, program.Id, SelectedHits().Select(hit => hit.Address).ToArray(), type.Trim(), session.Revision), token);

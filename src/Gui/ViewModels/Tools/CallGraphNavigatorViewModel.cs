@@ -20,8 +20,6 @@
 
 using DynamicData;
 using Reko.Core;
-using Reko.Core.Code;
-using Reko.Core.Expressions;
 using Reko.Core.Graphs;
 using Reko.Gui.Reactive;
 using Reko.Gui.Services;
@@ -146,8 +144,7 @@ namespace Reko.Gui.ViewModels.Tools
             switch (item.NodeObject)
             {
             case Procedure proc:
-                var calleeCollector = new CalleeCollector(this, proc);
-                return calleeCollector.FindCallees();
+                return MakeViewModelItems(CallGraph.ReferencedProcedures(proc));
             default:
                 return Enumerable.Empty<CallGraphViewModelItem>();
             }
@@ -202,34 +199,6 @@ namespace Reko.Gui.ViewModels.Tools
             if (callable is not Procedure proc)
                 return;
             codeViewerSvc.DisplayProcedure(program, proc, program.NeedsScanning);
-        }
-
-        public class CalleeCollector : InstructionVisitorBase
-        {
-            private readonly CallGraphNavigatorViewModel outer;
-            private Procedure proc;
-            private List<ProcedureBase> callees;
-
-            public CalleeCollector(CallGraphNavigatorViewModel outer, Procedure proc)
-            {
-                this.outer = outer;
-                this.proc = proc;
-                callees = new List<ProcedureBase>();
-            }
-
-            public IEnumerable<CallGraphViewModelItem> FindCallees()
-            {
-                foreach (var stm in proc.Statements)
-                {
-                    stm.Instruction.Accept(this);
-                }
-                return outer.MakeViewModelItems(callees);
-            }
-
-            public override void VisitProcedureConstant(ProcedureConstant pc)
-            {
-                callees.Add(pc.Procedure);
-            }
         }
     }
 }

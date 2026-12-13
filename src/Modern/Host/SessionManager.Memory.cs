@@ -331,10 +331,29 @@ public sealed partial class SessionManager
         });
     });
 
+    public Task<DeclarationCheck> CheckTypeAsync(TypeCheckRequest request) => OnEngine(() =>
+    {
+        try { return new DeclarationCheck(true, "Type", ValidateMarkType(request.Type).ToString(), null); }
+        catch (RequestException ex) { return new DeclarationCheck(false, "Type", null, ex.Message); }
+    });
+
+    private static DataType ValidateMarkType(string type)
+    {
+        if (string.IsNullOrWhiteSpace(type) || type.Length > 256)
+            throw new RequestException("InvalidType", "Use a Hungarian-notation type of at most 256 characters.");
+        var parsed = HungarianParser.Parse(type)
+            ?? throw new RequestException("InvalidType", "Use a Hungarian-notation type such as i32, pch or ab.");
+        try { parsed.Accept(new Reko.Core.Serialization.DataTypeSerializer()); }
+        catch (NotImplementedException)
+        {
+            throw new RequestException("InvalidType", "The type has an unknown part and cannot be stored in the project.");
+        }
+        return parsed;
+    }
+
     public Task<MarkedItem> MarkTypeAsync(MarkTypeRequest request) => OnEngine(() =>
     {
-        if (string.IsNullOrWhiteSpace(request.Type) || request.Type.Length > 256)
-            throw new RequestException("InvalidType", "Use a Hungarian-notation type of at most 256 characters.");
+        ValidateMarkType(request.Type);
         var session = FindSession(request.SessionId);
         lock (gate) CheckRevision(session, request.ExpectedRevision);
         RequireIdle(session);
@@ -342,13 +361,6 @@ public sealed partial class SessionManager
         var program = FindProgram(session, engine, request.ProgramId);
         var address = ParseMappedAddress(program, request.Address);
         var end = request.EndAddress is { Length: > 0 } text ? ParseMappedAddress(program, text) : (Address?) null;
-        var parsed = HungarianParser.Parse(request.Type)
-            ?? throw new RequestException("InvalidType", "Use a Hungarian-notation type such as i32, pch or ab.");
-        try { parsed.Accept(new Reko.Core.Serialization.DataTypeSerializer()); }
-        catch (NotImplementedException)
-        {
-            throw new RequestException("InvalidType", "The type has an unknown part and cannot be stored in the project.");
-        }
         var edit = new StagedEdit(session.Info.AnalysisStage, "markType", request.ProgramId, address.ToString(),
             Text: request.Type, EndAddress: end?.ToString());
         ImageMapItem? item = null;

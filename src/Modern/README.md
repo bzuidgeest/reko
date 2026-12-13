@@ -133,10 +133,24 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   properties.
 - **Program properties** edits the platform, output file policy, scanning and
   analysis heuristics and the on-load OllyScript before analysis starts. Changes
-  are shared, persisted and saved in projects. **Load symbols** lists the symbols
-  read by a configured symbol source; the bundled configuration's symbol
-  sources are not implemented, so the host reports which sources are
-  unavailable. As in Windows Forms, loaded symbols are not applied to analysis.
+  are shared, persisted and saved in projects.
+- **Load symbols** can detect a configured source, use a selected source or
+  inspect an assembly installed in the host engine directory for a public
+  `ISymbolSource` with a parameterless constructor. The bundled sources are
+  placeholders. Loaded symbols are displayed in a document without changing analysis.
+- **Edit > Structures** previews a declaration as you edit the field offsets,
+  names, types and descriptions. Copy the preview before closing. As in Forms,
+  structure drafts and **Create segment** / **Edit segment** in the project
+  context menu leave the project unchanged. **Mark type** in memory and search
+  results previews a Hungarian type before applying the shared edit.
+- **File > Open** shows a tree for archives recognized by the engine. Choose
+  a file to open it or browse a nested archive. Recent files and saved projects
+  retain the member path. The browser supports up to 16 nested archives and
+  50,000 entries across 24 folder levels per listing.
+- **Tools > Options** customizes fonts and colors for the browser, lists, memory,
+  disassembly and code. **Tools > Key bindings** filters commands by window and
+  name. Select a command and press a shortcut in the shortcut box. Both dialogs
+  save settings locally on OK and support resetting to defaults.
 - Procedure context menus in **Project** and **Procedures** provide Go to
   address, Find what points here (code and data references, shown in **Find
   results**), Show call hierarchy, Rename, Edit signature and Register values.
@@ -207,9 +221,17 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   Double-click or press Enter to open a result. F8 and Shift+F8 navigate forward
   and backward, loading the next page as needed. Each request scans at most
   64 MiB and returns pages of at most 200 hits.
-- Load the call graph to browse caller/callee relationships and open procedures.
-  Nodes are paged by 200 and displayed with directed edges. Select with the
-  mouse or arrow keys; double-click or press Enter to open procedure source.
+- After scanning, **View > Call graph** shows the program's procedures and
+  directed edges in pages of 200. Select a node with the mouse or arrow keys.
+  Double-click or press Enter to open its source.
+- Choose **Show call hierarchy** from a procedure's context menu or the call
+  graph, or use **View > Call hierarchy**. The navigator shows callers on the
+  left, the current procedure in the middle and callees on the right. Each list
+  loads independently with **More**. Double-click or press Enter to follow a
+  caller or callee. Bold entries are unvisited. **Back** and **Forward** retrace
+  your steps locally. Click the center procedure to open its source. External
+  targets show their callers and have no local source. **Whole graph** returns
+  to the program overview.
 - Load resources exposed by the binary loader and open their bytes in a paged
   hexadecimal document. **Extract embedded resources during analysis** is a
   shared, revisioned analysis option.
@@ -252,22 +274,49 @@ the same host sessions. MCP owns stdin/stdout; host and adapter logs go to stder
 The MCP adapter uses the official ModelContextProtocol SDK, not a custom
 JSON-RPC substitute.
 
-Tools:
+### MCP tools
 
-- `reko_list_sessions`, `reko_open_binary`
-- `reko_save_project`, `reko_list_imports`
-- `reko_list_formats`, `reko_open_raw`
-- `reko_get_state`, `reko_get_changes`
-- `reko_scan`, `reko_next_phase`, `reko_decompile`, `reko_restart_analysis`, `reko_get_job`, `reko_cancel_job`
+- `reko_host_info`, `reko_get_state`, `reko_get_changes`, `reko_list_sessions`
+- `reko_open_binary`, `reko_open_or_browse`, `reko_save_project`, `reko_close_session`
+- `reko_list_formats`, `reko_open_raw`, `reko_list_assemblers`, `reko_open_assembler`
+- `reko_project_details`, `reko_edit_project_input`, `reko_program_properties`, `reko_set_program_properties`
+- `reko_list_segments`, `reko_list_segment_procedures`, `reko_list_globals`, `reko_list_imports`
+- `reko_list_symbol_sources`, `reko_list_symbol_classes`, `reko_load_symbols`
+- `reko_check_type`, `reko_preview_structure`, `reko_mark_type`, `reko_mark_types`, `reko_mark_strings`
+- `reko_list_text_encodings`, `reko_set_text_encoding`
+- `reko_set_analysis_options`, `reko_scan`, `reko_next_phase`, `reko_decompile`, `reko_restart_analysis`, `reko_get_job`, `reko_cancel_job`
 - `reko_code_view`, `reko_read_code_view`, `reko_locate_in_code_view`, `reko_sync_code_view`
 - `reko_read_procedure_code`, `reko_read_globals_code`, `reko_read_listing`, `reko_read_control_flow_graph`
-- `reko_get_declaration`, `reko_set_declaration`, `reko_set_comment`, `reko_set_block_label`
-- `reko_list_procedures`, `reko_get_procedure`, `reko_rename_procedure`
-- `reko_edit_procedure_signature`, `reko_set_analysis_options`
+- `reko_get_declaration`, `reko_check_declaration`, `reko_set_declaration`, `reko_set_comment`, `reko_set_block_label`
+- `reko_list_procedures`, `reko_get_procedure`, `reko_rename_procedure`, `reko_mark_procedure`, `reko_mark_procedures`
+- `reko_get_procedure_settings`, `reko_edit_procedure`, `reko_check_signature`, `reko_edit_procedure_signature`, `reko_set_debug_trace`
+- `reko_get_register_values`, `reko_set_register_values`, `reko_get_instruction_register_values`, `reko_set_instruction_register_values`
+- `reko_get_call_site`, `reko_set_call_site`, `reko_find_references`
 - `reko_list_outputs`, `reko_read_output`
-- `reko_memory_map`, `reko_read_memory`, `reko_search_memory`, `reko_read_disassembly`
-- `reko_call_graph`, `reko_list_resources`, `reko_read_resource`, `reko_preview_resource`
-- `reko_mark_procedures`, `reko_mark_types`, `reko_mark_strings`
+- `reko_memory_map`, `reko_image_map`, `reko_read_memory`, `reko_dump_memory`, `reko_search_memory`, `reko_read_disassembly`
+- `reko_call_graph`, `reko_call_hierarchy`, `reko_list_resources`, `reko_read_resource`, `reko_preview_resource`
+
+Use `reko_get_state` to attach to an existing Avalonia session. Read the
+current settings and pass the returned revision as `expectedRevision` when
+editing. A stale revision means another client changed the project. Read the
+new state and review the change before submitting another edit.
+
+After scanning, call `reko_call_hierarchy` with `sessionId`, `programId` and
+`procedureId` to get the focus, callers and callees. For a target with a null
+procedure ID, pass its name as `externalName` instead of `procedureId`.
+External targets with the same name are grouped within the program. Each
+side returns up to 200 entries. Use its `nextOffset` as `callerOffset` or
+`calleeOffset` and pass the page's revision as `expectedRevision`.
+
+For archives, call `reko_open_or_browse` with an absolute host path. If it
+returns entries, append the chosen file's `fragment` to the `fragments`
+array and repeat with the same path until the host returns a session.
+`reko_project_details` reports the selected archive fragments for each program.
+
+`reko_preview_structure` renders a draft from a name and a fields array.
+Each field has a string offset, dataType, name and description. The preview
+and symbol listings are transient. Segment layout is read-only. Avalonia
+fonts, colors and shortcuts are local to the GUI.
 
 Scanning and decompilation return jobs immediately. Poll `reko_get_job` until
 its state is `Completed`, `Failed`, or `Cancelled`. After a successful scan,
@@ -404,11 +453,9 @@ signature editing covers C function declarations, not arbitrary type-library or
 global-data editing. Resources are shown as bytes rather than specialized image,
 audio, or structured-resource previews. Call graphs use a simple grid layout,
 not a full graph-layout engine. Diagnostics navigation currently handles
-address locations. Syntax highlighting, general type editing, full image maps
-and additional Windows Forms dialogs remain unfinished Phase 3 requirements.
-The Forms browser's Create Segment and Edit Segments commands discard their
-input in Windows Forms and are not ported. See the parity table in the architecture
-plan; this application is not yet a complete replacement for Windows Forms.
+address locations. See the parity table in the
+[architecture plan](../../doc/netmq-architecture-plan.md) for the remaining
+Windows Forms work.
 Native plugin deployment is still the existing engine bundle's responsibility.
 
 ## Validate

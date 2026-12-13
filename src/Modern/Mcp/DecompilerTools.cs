@@ -6,7 +6,7 @@ using Reko.Modern.Protocol;
 namespace Reko.Modern.Mcp;
 
 [McpServerToolType]
-public sealed class DecompilerTools(HostClient client)
+public sealed partial class DecompilerTools(HostClient client)
 {
     [McpServerTool(Name = "reko_list_sessions"), Description("List binary sessions owned by the connected Reko host.")]
     public Task<SessionInfo[]> ListSessions(CancellationToken cancellationToken) =>
@@ -45,7 +45,7 @@ public sealed class DecompilerTools(HostClient client)
     public Task<SessionInfo> CloseSession(Guid sessionId, long expectedRevision, CancellationToken cancellationToken) =>
         client.CloseSessionAsync(new(sessionId, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_program_properties"), Description("Read a program's architecture, platform, heuristics, output policy and on-load script.")]
+    [McpServerTool(Name = "reko_program_properties"), Description("Read a program's architecture, platform, heuristics, output policy, text encoding and on-load script.")]
     public Task<ProgramProperties> ProgramProperties(Guid sessionId, Guid programId, CancellationToken cancellationToken) =>
         client.GetProgramPropertiesAsync(new(sessionId, programId), cancellationToken);
 
@@ -54,7 +54,7 @@ public sealed class DecompilerTools(HostClient client)
         long? expectedRevision = null, string[]? addresses = null, SearchView view = SearchView.Default, CancellationToken cancellationToken = default) =>
         client.FindReferencesAsync(new(sessionId, programId, address, offset, count, expectedRevision, addresses, view), cancellationToken);
 
-    [McpServerTool(Name = "reko_project_details"), Description("List project programs, metadata and script input files.")]
+    [McpServerTool(Name = "reko_project_details"), Description("List project programs including selected archive fragments, metadata and script input files.")]
     public Task<ProjectDetails> ProjectDetails(Guid sessionId, CancellationToken cancellationToken) =>
         client.GetProjectDetailsAsync(sessionId, cancellationToken);
 
@@ -73,7 +73,7 @@ public sealed class DecompilerTools(HostClient client)
         CancellationToken cancellationToken = default) =>
         client.PreviewResourceAsync(new(sessionId, programId, resourceId, ExpectedRevision: expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_open_binary"), Description("Open a recognized binary or Reko project at an absolute path on the host. Referenced inputs are not copied; sessions, output and edits are persisted automatically.")]
+    [McpServerTool(Name = "reko_open_binary"), Description("Open a recognized binary or Reko project at an absolute path on the host. Use reko_open_or_browse for archives. Referenced inputs are not copied; sessions, output and edits are persisted automatically.")]
     public Task<SessionInfo> OpenBinary(string path, CancellationToken cancellationToken) =>
         client.OpenBinaryAsync(path, cancellationToken);
 
@@ -152,7 +152,14 @@ public sealed class DecompilerTools(HostClient client)
         long? expectedRevision = null, CancellationToken cancellationToken = default) =>
         client.GetDisassemblyAsync(new(sessionId, programId, address, count, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_call_graph"), Description("Read a paged procedure call graph after successful analysis.")]
+    [McpServerTool(Name = "reko_call_hierarchy"), Description("After scanning, read direct callers and callees of one procedureId or externalName in a program. Follow a returned procedureId or use its name as externalName when the ID is null. Page each side with its own nextOffset and the same expectedRevision. Count is at most 200 per side.")]
+    public Task<CallHierarchyPage> CallHierarchy(Guid sessionId, Guid programId, Guid? procedureId = null,
+        string? externalName = null, int callerOffset = 0, int calleeOffset = 0, int count = 200,
+        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
+        client.GetCallHierarchyAsync(new(sessionId, programId, procedureId, externalName, callerOffset, calleeOffset, count,
+            expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_call_graph"), Description("Read a paged procedure call graph after scanning. Use reko_call_hierarchy for one procedure and its direct callers and callees.")]
     public Task<CallGraphPage> CallGraph(Guid sessionId, Guid programId, int offset = 0, int count = 200,
         long? expectedRevision = null, CancellationToken cancellationToken = default) =>
         client.GetCallGraphAsync(new(sessionId, programId, offset, count, expectedRevision), cancellationToken);

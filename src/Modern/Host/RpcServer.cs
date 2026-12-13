@@ -111,6 +111,11 @@ public sealed class RpcServer
             object result = request.Method switch
             {
                 "host.info" => new HostInfo(WireProtocol.Version, runtime.DirectoryPath, sessions.InstanceId, EngineVersion),
+                "sessions.open-or-browse" => await sessions.OpenOrBrowseAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
+                "host.symbol-sources" => await sessions.GetSymbolSourcesAsync().WaitAsync(cancellation),
+                "host.symbol-classes" => await sessions.GetSymbolClassesAsync(Read<SymbolAssembly>(request)).WaitAsync(cancellation),
+                "types.check" => await sessions.CheckTypeAsync(Read<TypeCheckRequest>(request)).WaitAsync(cancellation),
+                "types.preview" => await sessions.PreviewStructureAsync(Read<StructureDraft>(request)).WaitAsync(cancellation),
                 "host.formats" => await sessions.GetFormatsAsync().WaitAsync(cancellation),
                 "state.snapshot" => sessions.GetState(),
                 "state.changes" => await sessions.GetChangesAsync(Read<ChangeRequest>(request), cancellation),
@@ -185,6 +190,7 @@ public sealed class RpcServer
                 "memory.read" => await sessions.ReadMemoryAsync(Read<MemoryRequest>(request)).WaitAsync(cancellation),
                 "memory.search" => await sessions.SearchMemoryAsync(Read<SearchRequest>(request)).WaitAsync(cancellation),
                 "disassembly.read" => await sessions.GetDisassemblyAsync(Read<DisassemblyRequest>(request)).WaitAsync(cancellation),
+                "callgraph.hierarchy" => await sessions.GetCallHierarchyAsync(Read<CallHierarchyRequest>(request)).WaitAsync(cancellation),
                 "callgraph.read" => await sessions.GetCallGraphAsync(Read<CallGraphRequest>(request)).WaitAsync(cancellation),
                 "resources.list" => await sessions.ListResourcesAsync(Read<ResourceListRequest>(request)).WaitAsync(cancellation),
                 "resources.read" => await sessions.ReadResourceAsync(Read<ResourceRequest>(request)).WaitAsync(cancellation),

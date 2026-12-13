@@ -16,9 +16,14 @@ public sealed record ProcedureEdit(string Name, string? Signature, bool Decompil
 
 public interface IWorkspaceDialogs
 {
+    Task<string?> SelectArchiveMemberAsync(string title, ArchiveItem[] entries);
+    Task<SymbolSelection?> SelectSymbolsAsync(SymbolCatalog catalog, Func<string, Task<SymbolProvider[]>> inspect);
+    Task EditStructureAsync(Func<StructureDraft, Task<StructurePreview>> preview);
+    Task EditSegmentAsync(MemoryRegionInfo? segment, string architecture, FormatCatalog catalog);
     Task<string?> ChooseOpenFileAsync(string title);
     Task<string?> ChooseSaveFileAsync(string title, string extension, string suggestedName);
     Task<string?> PromptAsync(string title, string label, string initial);
+    Task<string?> MarkTypeAsync(string hint, Func<string, Task<DeclarationCheck>> check);
     Task<string?> EditDeclarationAsync(string hint, string? text, Func<string, Task<DeclarationCheck>> check);
     Task<string?> EditCommentAsync(string hint, string? text);
     Task<ConfirmResult> ConfirmAsync(string title, string message);
@@ -36,6 +41,18 @@ public interface IWorkspaceDialogs
 
 public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
 {
+    public Task<string?> SelectArchiveMemberAsync(string title, ArchiveItem[] entries) =>
+        new ArchiveDialog(title, entries).ShowDialog<string?>(owner);
+
+    public Task<SymbolSelection?> SelectSymbolsAsync(SymbolCatalog catalog, Func<string, Task<SymbolProvider[]>> inspect) =>
+        new SymbolDialog(catalog, inspect).ShowDialog<SymbolSelection?>(owner);
+
+    public Task EditStructureAsync(Func<StructureDraft, Task<StructurePreview>> preview) =>
+        new StructureDialog(preview).ShowDialog(owner);
+
+    public Task EditSegmentAsync(MemoryRegionInfo? segment, string architecture, FormatCatalog catalog) =>
+        new SegmentDialog(segment, architecture, catalog).ShowDialog(owner);
+
     public async Task<string?> ChooseOpenFileAsync(string title)
     {
         var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = title, AllowMultiple = false });
@@ -59,6 +76,9 @@ public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
 
     public Task<string?> PromptAsync(string title, string label, string initial) =>
         new PromptDialog(title, label, initial).ShowDialog<string?>(owner);
+
+    public Task<string?> MarkTypeAsync(string hint, Func<string, Task<DeclarationCheck>> check) =>
+        new DeclarationDialog(hint, null, check, "Mark type").ShowDialog<string?>(owner);
 
     public Task<string?> EditDeclarationAsync(string hint, string? text, Func<string, Task<DeclarationCheck>> check) =>
         new DeclarationDialog(hint, text, check).ShowDialog<string?>(owner);
@@ -233,18 +253,22 @@ internal sealed class PromptDialog : DialogBase
 // The Forms declaration form: the text turns red while it is neither a declaration nor a name.
 internal sealed class DeclarationDialog : DialogBase
 {
-    public DeclarationDialog(string hint, string? initial, Func<string, Task<DeclarationCheck>> check) : base("Edit declaration", 620, 190)
+    public DeclarationDialog(string hint, string? initial, Func<string, Task<DeclarationCheck>> check,
+        string title = "Edit declaration") : base(title, 620, 200)
     {
         var text = new TextBox { Text = initial ?? "", Name = "DeclarationText", FontFamily = new global::Avalonia.Media.FontFamily("monospace") };
         AutomationPropertiesHelper.SetName(text, hint);
-        var status = new TextBlock { Opacity = 0.8, Name = "DeclarationStatus" };
-        var ok = new Button { Content = "OK", IsDefault = true };
+        var status = new TextBlock { Opacity = 0.8, Name = "DeclarationStatus", TextWrapping = global::Avalonia.Media.TextWrapping.Wrap };
+        var ok = new Button { Content = "OK", IsDefault = true, IsEnabled = initial is not null };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         var generation = 0;
         text.TextChanged += async (_, _) =>
         {
             var current = ++generation;
-            var result = await check(text.Text ?? "");
+            ok.IsEnabled = false;
+            DeclarationCheck result;
+            try { result = await check(text.Text ?? ""); }
+            catch (Exception ex) { result = new(false, "", null, ex.Message); }
             if (current != generation) return;
             text.Foreground = result.Valid ? null : global::Avalonia.Media.Brushes.Red;
             status.Text = result.Valid ? $"{result.Kind}: {result.Name}" : result.Error;

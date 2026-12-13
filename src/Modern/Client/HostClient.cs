@@ -28,6 +28,21 @@ public sealed class HostClient
 
     public Task<HostInfo> GetHostInfoAsync(CancellationToken token = default) =>
         CallAsync<HostInfo>("host.info", new { }, token);
+    public Task<OpenResult> OpenOrBrowseAsync(OpenBinaryRequest request, CancellationToken token = default) =>
+        CallAsync<OpenResult>("sessions.open-or-browse", request, token);
+
+    public Task<SymbolCatalog> GetSymbolSourcesAsync(CancellationToken token = default) =>
+        CallAsync<SymbolCatalog>("host.symbol-sources", new { }, token);
+
+    public Task<SymbolProvider[]> GetSymbolClassesAsync(SymbolAssembly request, CancellationToken token = default) =>
+        CallAsync<SymbolProvider[]>("host.symbol-classes", request, token);
+
+    public Task<DeclarationCheck> CheckTypeAsync(string type, CancellationToken token = default) =>
+        CallAsync<DeclarationCheck>("types.check", new TypeCheckRequest(type), token);
+
+    public Task<StructurePreview> PreviewStructureAsync(StructureDraft request, CancellationToken token = default) =>
+        CallAsync<StructurePreview>("types.preview", request, token);
+
     public Task<FormatCatalog> GetFormatsAsync(CancellationToken token = default) =>
         CallAsync<FormatCatalog>("host.formats", new { }, token);
     public Task<StateSnapshot> GetStateAsync(CancellationToken token = default) =>
@@ -120,6 +135,8 @@ public sealed class HostClient
         CallAsync<DisassemblyPage>("disassembly.read", request, token);
     public Task<SearchPage> SearchMemoryAsync(SearchRequest request, CancellationToken token = default) =>
         CallAsync<SearchPage>("memory.search", request, token);
+    public Task<CallHierarchyPage> GetCallHierarchyAsync(CallHierarchyRequest request, CancellationToken token = default) =>
+        CallAsync<CallHierarchyPage>("callgraph.hierarchy", request, token);
     public Task<CallGraphPage> GetCallGraphAsync(CallGraphRequest request, CancellationToken token = default) =>
         CallAsync<CallGraphPage>("callgraph.read", request, token);
     public Task<ResourcePage> GetResourcesAsync(ResourceListRequest request, CancellationToken token = default) =>

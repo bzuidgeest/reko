@@ -43,6 +43,7 @@ public sealed partial class SessionManager : IAsyncDisposable
         public Dictionary<Guid, (OutputInfo Info, string Text)> Outputs = [];
         // Code view layouts of the current engine and revision; only the engine worker uses them.
         public Dictionary<string, CodeLayout> CodeLayouts = [];
+        public CallIndex? CallIndex;
     }
 
     private sealed record ProjectInputEdit(ProjectInputKind Kind, string Path, bool Add);
@@ -106,14 +107,20 @@ public sealed partial class SessionManager : IAsyncDisposable
     public Task<SessionInfo> OpenAsync(string path)
         => OpenAsync(new OpenBinaryRequest(path));
 
-    public Task<SessionInfo> OpenAsync(OpenBinaryRequest request)
+    public async Task<SessionInfo> OpenAsync(OpenBinaryRequest request) =>
+        (await OpenOrBrowseAsync(request)).Session
+        ?? throw new RequestException("UnsupportedInput", "Select an archive member to open.");
+
+    public Task<OpenResult> OpenOrBrowseAsync(OpenBinaryRequest request)
     {
+        if (request.Fragments is { Length: > 16 } || request.Fragments?.Any(string.IsNullOrEmpty) == true)
+            throw new RequestException("InvalidRequest", "Specify at most 16 nonempty archive fragments.");
         var path = request.Path;
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path))
             throw new RequestException("InvalidPath", "Provide an absolute path to an existing binary.");
         if (request.Raw is not null && request.AssemblerArchitecture is not null)
             throw new RequestException("InvalidRequest", "Choose either raw-image options or an assembler, not both.");
-        var completion = new TaskCompletionSource<SessionInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<OpenResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         Enqueue(() =>
         {
             ServiceContainer? services = null;
@@ -122,7 +129,11 @@ public sealed partial class SessionManager : IAsyncDisposable
                 var id = Guid.NewGuid();
                 var session = new Session(new(id, Path.GetFullPath(path), [], null, AnalysisOptions: new(),
                     IsAssembled: request.AssemblerArchitecture is not null), request with { Path = Path.GetFullPath(path) });
-                EnsureEngine(session);
+                if (LoadEngine(session, null, out var entries) is null)
+                {
+                    completion.SetResult(new(null, entries));
+                    return;
+                }
                 services = session.Services;
                 lock (gate)
                 {
@@ -131,7 +142,7 @@ public sealed partial class SessionManager : IAsyncDisposable
                     Save(session);
                     sessions[id] = session;
                     Publish(session, "SessionOpened");
-                    completion.SetResult(session.Info);
+                    completion.SetResult(new(session.Info, null));
                 }
             }
             catch (Exception exception)

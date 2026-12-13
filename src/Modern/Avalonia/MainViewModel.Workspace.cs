@@ -17,6 +17,9 @@ public sealed partial class MainViewModel
     public IAsyncRelayCommand OpenAssemblerCommand { get; private set; } = null!;
     public IAsyncRelayCommand AboutCommand { get; private set; } = null!;
     public IAsyncRelayCommand EditProgramPropertiesCommand { get; private set; } = null!;
+    public IAsyncRelayCommand StructuresCommand { get; private set; } = null!;
+    public IAsyncRelayCommand EditSegmentCommand { get; private set; } = null!;
+    public IAsyncRelayCommand CreateSegmentCommand { get; private set; } = null!;
     public IAsyncRelayCommand LoadSymbolsCommand { get; private set; } = null!;
     public IAsyncRelayCommand FindReferencesCommand { get; private set; } = null!;
     public IAsyncRelayCommand ShowCallHierarchyCommand { get; private set; } = null!;
@@ -42,9 +45,16 @@ public sealed partial class MainViewModel
         AboutCommand = Command(async () => await (dialogs ?? throw new InvalidOperationException("No dialogs are configured."))
             .ShowAboutAsync(await client.GetHostInfoAsync(token)), () => dialogs is not null);
         EditProgramPropertiesCommand = Command(EditProgramPropertiesAsync, () => SelectedProgram is not null && dialogs is not null);
+        StructuresCommand = Command(() => Dialogs.EditStructureAsync(draft => client.PreviewStructureAsync(draft, token)),
+            () => SelectedProgram is not null && dialogs is not null);
+        EditSegmentCommand = Command(async () => await Dialogs.EditSegmentAsync((MemoryRegionInfo) SelectedProjectNode!.Item!,
+            SelectedProgram!.Architecture, await client.GetFormatsAsync(token)),
+            () => SelectedProgram is not null && dialogs is not null && SelectedProjectNode is { Kind: "Segment", Item: MemoryRegionInfo });
+        CreateSegmentCommand = Command(async () => await Dialogs.EditSegmentAsync(null, SelectedProgram!.Architecture,
+            await client.GetFormatsAsync(token)), () => SelectedProgram is not null && dialogs is not null);
         LoadSymbolsCommand = Command(LoadSymbolsAsync, () => SelectedProgram is not null && dialogs is not null);
         FindReferencesCommand = Command(FindReferencesAsync, () => SelectedProgram is not null && !string.IsNullOrWhiteSpace(Address));
-        ShowCallHierarchyCommand = Command(ShowCallHierarchyAsync, () => SelectedProcedure is not null && IsCompleted);
+        InitializeCallHierarchy();
         RenameDialogCommand = Command(RenameWithDialogAsync, () => SelectedProcedure is not null && IsCompleted && dialogs is not null);
         EditSignatureDialogCommand = Command(EditSignatureWithDialogAsync, () => SelectedProcedure is not null && IsCompleted && dialogs is not null);
         RegisterValuesCommand = Command(EditRegisterValuesAsync, () => HasProcedure && dialogs is not null);
@@ -56,7 +66,9 @@ public sealed partial class MainViewModel
     private void NotifyWorkspaceCommands()
     {
         foreach (var command in new[] { SaveProjectAsCommand, CloseProjectCommand, NewScriptCommand, OpenAssemblerCommand, AboutCommand,
-            EditProgramPropertiesCommand, LoadSymbolsCommand, FindReferencesCommand, ShowCallHierarchyCommand, RenameDialogCommand,
+            EditProgramPropertiesCommand, LoadSymbolsCommand, StructuresCommand, EditSegmentCommand, CreateSegmentCommand, FindReferencesCommand, ShowCallHierarchyCommand,
+            CallBackCommand, CallForwardCommand, OpenFocusedCallCommand, Callers.NavigateCommand, Callers.MoreCommand,
+            Callees.NavigateCommand, Callees.MoreCommand, RenameDialogCommand,
             EditSignatureDialogCommand, RegisterValuesCommand, DebugTraceCommand, EditProcedureCommand })
             command?.NotifyCanExecuteChanged();
         foreach (var document in factory.OpenDocuments.OfType<TextFileDocument>())
@@ -147,37 +159,29 @@ public sealed partial class MainViewModel
     {
         var session = SelectedSession ?? throw new InvalidOperationException("Select a project.");
         var program = SelectedProgram ?? throw new InvalidOperationException("Select a program.");
-        var path = await Dialogs.ChooseOpenFileAsync("Load symbols");
-        if (path is null) return;
-        await LoadSymbolsDocumentAsync(session, program, path);
+        var selection = await Dialogs.SelectSymbolsAsync(await client.GetSymbolSourcesAsync(token),
+            file => client.GetSymbolClassesAsync(new(file), token));
+        if (selection is null) return;
+        await LoadSymbolsDocumentAsync(session, program, selection.Path, selection.Provider);
     }
 
-    private async Task LoadSymbolsDocumentAsync(SessionInfo session, ProgramInfo program, string path, bool activate = true)
+    private async Task LoadSymbolsDocumentAsync(SessionInfo session, ProgramInfo program, string path,
+        SymbolProvider? provider, bool activate = true)
     {
-        var symbols = await client.LoadSymbolsAsync(new(session.Id, program.Id, path), token);
+        var symbols = await client.LoadSymbolsAsync(new(session.Id, program.Id, path, provider), token);
         var text = new StringBuilder($"Symbols from {symbols.Path} ({symbols.Source}): {symbols.Total:N0}{Environment.NewLine}{Environment.NewLine}");
         foreach (var symbol in symbols.Items)
             text.AppendLine($"{symbol.Address,-20} {symbol.Type,-12} {symbol.Name}");
         if (symbols.Total > symbols.Items.Count)
             text.AppendLine($"... {symbols.Total - symbols.Items.Count:N0} more symbols not shown.");
-        var document = factory.AddSource($"symbols-{session.Id:N}-{program.Id:N}-{path}", $"Symbols - {Path.GetFileName(path)}",
+        var document = factory.AddSource($"symbols-{session.Id:N}-{program.Id:N}-{path}-{provider?.Assembly}-{provider?.Name}", $"Symbols - {Path.GetFileName(path)}",
             text.ToString(), activate);
         document.SessionId = session.Id;
         document.Revision = session.Revision;
-        document.Descriptor = new("symbols", session.Id, program.Id, path);
+        document.Descriptor = new("symbols", session.Id, program.Id, path, JsonSerializer.Serialize(provider));
     }
 
     private Task FindReferencesAsync() => StartReferencesAsync([Address]);
-
-    private async Task ShowCallHierarchyAsync()
-    {
-        var procedure = SelectedProcedure ?? throw new InvalidOperationException("Select a procedure.");
-        await LoadCallGraphAsync();
-        while (!CallGraphNodes.Any(node => node.ProcedureId == procedure.Id) && callGraphOffset is not null)
-            await MoreCallGraphAsync();
-        SelectedCallGraphNode = CallGraphNodes.FirstOrDefault(node => node.ProcedureId == procedure.Id)
-            ?? throw new InvalidOperationException($"{procedure.Name} is not in the call graph.");
-    }
 
     private async Task RenameWithDialogAsync()
     {
@@ -290,7 +294,8 @@ public sealed partial class MainViewModel
             break;
         case "globals": await OpenGlobalsCodeAsync(session, Program(), Argument(), descriptor.Name ?? Argument(), activate: false); break;
         case "file": await OpenProjectFileAsync(session, Argument(), activate: false); break;
-        case "symbols": await LoadSymbolsDocumentAsync(session, Program(), Argument(), activate: false); break;
+        case "symbols": await LoadSymbolsDocumentAsync(session, Program(), Argument(),
+            descriptor.Name is null ? null : JsonSerializer.Deserialize<SymbolProvider>(descriptor.Name), activate: false); break;
         default: throw new InvalidDataException($"Unknown saved document kind: {descriptor.Kind}.");
         }
     }

@@ -35,9 +35,9 @@ internal static class CodeBrushes
     public static IBrush For(string? style, bool light) =>
         style is not null && styles.TryGetValue(style, out var brush) ? light ? brush.Light : brush.Dark
             : light ? Brushes.Black : Brushes.Gainsboro;
-    public static FormattedText Text(string value, IBrush brush, double size = 13, bool underline = false)
+    public static FormattedText Text(string value, IBrush brush, double size = 13, bool underline = false, Typeface? face = null)
     {
-        var text = new FormattedText(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("monospace"), size, brush);
+        var text = new FormattedText(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face ?? new Typeface("monospace"), size, brush);
         if (underline) text.SetTextDecorations(TextDecorations.Underline);
         return text;
     }
@@ -103,7 +103,7 @@ public sealed class VirtualCodeLines(int count, Func<int, int, Task<CodeText>> f
 
 // The Windows Forms TextView: styled lines with hyperlinks, a selected line range and keyboard navigation.
 // Only the lines inside the enclosing scroll viewport are drawn, so large procedures stay responsive.
-public sealed class CodeViewControl : Control
+public sealed class CodeViewControl : StyledView
 {
     public static readonly StyledProperty<IReadOnlyList<CodeLine>?> LinesProperty =
         AvaloniaProperty.Register<CodeViewControl, IReadOnlyList<CodeLine>?>(nameof(Lines));
@@ -131,8 +131,6 @@ public sealed class CodeViewControl : Control
     // Executed when the control gains focus, so the document knows which pane commands apply to.
     public ICommand? ActivateCommand { get => GetValue(ActivateCommandProperty); set => SetValue(ActivateCommandProperty, value); }
 
-    private const double LineHeight = 18;
-    private readonly double charWidth = CodeBrushes.Text("0", Brushes.White).Width;
     private ScrollViewer? scroller;
     private int maxColumns;
     private bool scrolling;
@@ -237,7 +235,7 @@ public sealed class CodeViewControl : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
+        context.FillRectangle(ColorFor("Code background", Brushes.Transparent), new Rect(Bounds.Size));
         if (Lines is not { Count: > 0 } lines) return;
         var light = ActualThemeVariant == ThemeVariant.Light;
         var top = scroller?.Offset.Y ?? 0;
@@ -256,7 +254,17 @@ public sealed class CodeViewControl : Control
             foreach (var span in line.Spans)
             {
                 if (span.Text.Length == 0) continue;
-                context.DrawText(CodeBrushes.Text(span.Text, CodeBrushes.For(span.Style, light), underline: span.TargetKind is "address" or "procedure"),
+                var key = span.Style switch { "keyword" => "Keyword", "comment" => "Comment", "mnemonic" => "Opcode", _ => null };
+                var brush = CodeBrushes.For(span.Style, light);
+                if (key is not null)
+                {
+                    if (index < Low || index > High)
+                        context.FillRectangle(ColorFor(key + " background", Brushes.Transparent),
+                            new Rect(x, y, span.Text.Length * charWidth, LineHeight));
+                    brush = ColorFor(key, brush);
+                }
+                else if (span.Style is null or "" or "text") brush = ColorFor("Code", brush);
+                context.DrawText(CodeBrushes.Text(span.Text, brush, PointSize, span.TargetKind is "address" or "procedure", Face),
                     new Point(x, y));
                 x += span.Text.Length * charWidth;
             }

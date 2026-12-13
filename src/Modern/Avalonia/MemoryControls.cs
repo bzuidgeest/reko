@@ -19,6 +19,7 @@ internal static class MemoryBrushes
     public static readonly IBrush Unknown = new SolidColorBrush(Color.FromArgb(0x40, 0x80, 0x80, 0x80));
     public static readonly IBrush Selection = new SolidColorBrush(Color.FromArgb(0xA0, 0xE8, 0xC0, 0x30));
     public static readonly IBrush Mark = Brushes.Gold;
+    public static string Style(char kind) => kind switch { 'c' => "Memory code", 'd' => "Memory data", _ => "Memory unknown" };
     public static IBrush Kind(char kind) => kind switch { 'c' => Code, 'd' => Data, _ => Unknown };
     public static FormattedText Text(string value, IBrush brush, double size = 13) =>
         new(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("monospace"), size, brush);
@@ -37,7 +38,7 @@ public static class SearchBrushes
 }
 
 // Addressed hex/text rows with Forms-style byte range selection; bytes are shaded by host image-map kind.
-public sealed class HexViewControl : Control
+public sealed class HexViewControl : StyledView
 {
     public static readonly StyledProperty<IReadOnlyList<MemoryRow>?> RowsProperty =
         AvaloniaProperty.Register<HexViewControl, IReadOnlyList<MemoryRow>?>(nameof(Rows));
@@ -56,8 +57,7 @@ public sealed class HexViewControl : Control
     public ICommand? SelectCommand { get => GetValue(SelectCommandProperty); set => SetValue(SelectCommandProperty, value); }
 
     private bool dragging;
-    private readonly double charWidth = MemoryBrushes.Text("0", Brushes.White).Width;
-    private const double LineHeight = 18;
+    private FormattedText DrawText(string text, IBrush brush) => CodeBrushes.Text(text, brush, PointSize, face: Face);
 
     static HexViewControl()
     {
@@ -78,31 +78,34 @@ public sealed class HexViewControl : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        var foreground = ActualThemeVariant == global::Avalonia.Styling.ThemeVariant.Light ? Brushes.Black : Brushes.White;
-        context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
+        var foreground = ColorFor("Memory", ActualThemeVariant == global::Avalonia.Styling.ThemeVariant.Light ? Brushes.Black : Brushes.White);
+        context.FillRectangle(ColorFor("Memory background", Brushes.Transparent), new Rect(Bounds.Size));
         if (Rows is not { } rows) return;
         var (low, high) = (Math.Min(SelectionStart, SelectionEnd), Math.Max(SelectionStart, SelectionEnd));
         for (var r = 0; r < rows.Count; ++r)
         {
             var row = rows[r];
             var y = r * LineHeight;
-            context.DrawText(MemoryBrushes.Text(row.Address, foreground), new Point(0, y));
+            context.DrawText(DrawText(row.Address, foreground), new Point(0, y));
             for (var i = 0; i < row.Bytes.Length; ++i)
             {
                 var index = r * 16 + i;
                 var hex = new Rect(HexX + i * 3 * charWidth, y, 2 * charWidth, LineHeight);
                 var text = new Rect(TextX + i * charWidth, y, charWidth, LineHeight);
-                var brush = index >= low && index <= high && ByteCount > 0 ? MemoryBrushes.Selection
-                    : MemoryBrushes.Kind(row.Kinds is { } kinds && i < kinds.Length ? kinds[i] : 'u');
+                var kind = row.Kinds is { } kinds && i < kinds.Length ? kinds[i] : 'u';
+                var selected = index >= low && index <= high && ByteCount > 0;
+                var key = selected ? "Memory selection" : MemoryBrushes.Style(kind);
+                var ink = ColorFor(key, foreground);
+                var brush = ColorFor(key + " background", selected ? MemoryBrushes.Selection : MemoryBrushes.Kind(kind));
                 context.FillRectangle(brush, hex);
                 context.FillRectangle(brush, text);
-                context.DrawText(MemoryBrushes.Text(row.Bytes[i].ToString("X2"), foreground), hex.TopLeft);
+                context.DrawText(DrawText(row.Bytes[i].ToString("X2"), ink), hex.TopLeft);
                 var character = row.Text is { } decoded && i < decoded.Length ? decoded[i].ToString() : ".";
-                context.DrawText(MemoryBrushes.Text(character, foreground), text.TopLeft);
+                context.DrawText(DrawText(character, ink), text.TopLeft);
             }
             var labels = Labels?.Where(label => row.Addresses?.Contains(label.Address) == true).Select(label => label.Name).ToArray();
             if (labels is { Length: > 0 })
-                context.DrawText(MemoryBrushes.Text(string.Join(", ", labels), Brushes.Orange), new Point(LabelX, y));
+                context.DrawText(DrawText(string.Join(", ", labels), Brushes.Orange), new Point(LabelX, y));
         }
     }
 
@@ -167,7 +170,7 @@ public sealed class HexViewControl : Control
 }
 
 // Whole-image overview of code, data and unknown cells (the Forms image map), with the current location marked.
-public sealed class ImageMapControl : Control
+public sealed class ImageMapControl : StyledView
 {
     public static readonly StyledProperty<ImageMapView?> MapProperty =
         AvaloniaProperty.Register<ImageMapControl, ImageMapView?>(nameof(Map));
@@ -210,7 +213,7 @@ public sealed class ImageMapControl : Control
             for (var i = 1; i <= segment.Cells.Length; ++i)
             {
                 if (i < segment.Cells.Length && segment.Cells[i] == segment.Cells[run]) continue;
-                context.FillRectangle(MemoryBrushes.Kind(segment.Cells[run]), new Rect(x + run * CellWidth, 14, (i - run) * CellWidth, 18));
+                context.FillRectangle(ColorFor(MemoryBrushes.Style(segment.Cells[run]) + " background", MemoryBrushes.Kind(segment.Cells[run])), new Rect(x + run * CellWidth, 14, (i - run) * CellWidth, 18));
                 run = i;
             }
             if (Map?.MarkSegment == s && Map.MarkCell is { } cell)

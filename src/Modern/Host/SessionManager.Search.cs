@@ -257,15 +257,7 @@ public sealed partial class SessionManager
     // AddressSearchResult.MarkType: gives every selected hit the same Hungarian-notation type.
     public Task<SessionInfo> MarkTypesAsync(MarkTypesRequest request) => OnEngine(() =>
     {
-        if (string.IsNullOrWhiteSpace(request.Type) || request.Type.Length > 256)
-            throw new RequestException("InvalidType", "Use a Hungarian-notation type of at most 256 characters.");
-        var parsed = HungarianParser.Parse(request.Type)
-            ?? throw new RequestException("InvalidType", "Use a Hungarian-notation type such as i32, pch or ab.");
-        try { parsed.Accept(new Reko.Core.Serialization.DataTypeSerializer()); }
-        catch (NotImplementedException)
-        {
-            throw new RequestException("InvalidType", "The type has an unknown part and cannot be stored in the project.");
-        }
+        ValidateMarkType(request.Type);
         var session = FindSession(request.SessionId);
         lock (gate) CheckRevision(session, request.ExpectedRevision);
         RequireIdle(session);

@@ -58,7 +58,8 @@ public sealed partial class SessionManager
         var engine = EnsureEngine(session);
         var programs = engine.Project.Programs.Select((program, index) =>
             new ProgramDetails(session.Info.Programs[index].Id, program.Name, program.Architecture.Name,
-                program.Platform.Name, program.Location.FilesystemPath)).ToArray();
+                program.Platform.Name, program.Location.FilesystemPath,
+                program.Location.HasFragments ? program.Location.Fragments : null)).ToArray();
         return new ProjectDetails(session.Info.Id, session.Info.InputPath, programs,
             engine.Project.MetadataFiles.Select(file => file.Location?.FilesystemPath)
                 .OfType<string>().ToArray(),
@@ -67,7 +68,12 @@ public sealed partial class SessionManager
     });
 
     private Decompiler EnsureEngine(Session session, IReadOnlyDictionary<string, byte[]>? overrides = null)
+        => LoadEngine(session, overrides, out _)
+            ?? throw new RequestException("UnsupportedInput", "Select an archive member to open.");
+
+    private Decompiler? LoadEngine(Session session, IReadOnlyDictionary<string, byte[]>? overrides, out ArchiveItem[]? entries)
     {
+        entries = null;
         if (session.Engine is { } existing)
             return existing;
         var comparer = PathComparer;
@@ -83,7 +89,6 @@ public sealed partial class SessionManager
             }
         }
         var debugDirectory = Path.Combine(outputDirectory, session.Info.Id.ToString("N"), "debug");
-        Directory.CreateDirectory(debugDirectory);
         var services = CreateServices(session.Listener, debugDirectory);
         try
         {
@@ -96,6 +101,8 @@ public sealed partial class SessionManager
                 loaderOverlay[session.Request.Path] = EditProjectFile(rootBytes, session.Request.Path, session.ProjectEdits);
             var loader = new OverlayLoader(services, loaderOverlay);
             var location = ImageLocation.FromUri(session.Request.Path);
+            foreach (var fragment in session.Request.Fragments ?? [])
+                location = location.AppendFragment(fragment);
             var configuration = services.RequireService<IConfigurationService>();
             ILoadedImage input;
             if (session.Request.Raw is { } raw)
@@ -127,6 +134,13 @@ public sealed partial class SessionManager
                     throw new RequestException("LoadFailed", $"The project could not be loaded: {exception.Message}");
                 }
             }
+            if (input is IArchive archive)
+            {
+                entries = ReadArchive(archive);
+                services.Dispose();
+                return null;
+            }
+            Directory.CreateDirectory(debugDirectory);
             var project = input switch
             {
                 Reko.Core.Program program => Project.FromSingleProgram(program),
@@ -660,7 +674,8 @@ public sealed partial class SessionManager
         ValidateRange(request.Offset, request.Count, 200);
         var session = FindSession(request.SessionId);
         lock (gate) CheckRevision(session, request.ExpectedRevision);
-        var engine = EnsureAnalyzed(session);
+        RequireScanned(session);
+        var engine = EnsureCurrentStage(session);
         var program = FindProgram(session, engine, request.ProgramId);
         var byAddress = session.Procedures.Where(item => item.ProgramId == request.ProgramId)
             .ToDictionary(item => item.Address, item => item);

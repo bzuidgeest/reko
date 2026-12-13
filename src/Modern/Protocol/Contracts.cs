@@ -21,7 +21,16 @@ public sealed record RpcError(string Code, string Message);
 public sealed record HostInfo(int ProtocolVersion, string EngineDirectory, Guid InstanceId, string? EngineVersion = null);
 public sealed record RawImageOptions(string Architecture, string Platform, string LoadAddress, string EntryPoint);
 public sealed record OpenBinaryRequest(string Path, RawImageOptions? Raw = null, string? AssemblerArchitecture = null,
-    string? AssemblerLoadAddress = null);
+    string? AssemblerLoadAddress = null, string[]? Fragments = null);
+public sealed record OpenResult(SessionInfo? Session, ArchiveItem[]? Entries);
+public sealed record ArchiveItem(string Name, string? Fragment, long Length, ArchiveItem[]? Children);
+public sealed record SymbolProvider(string Name, string Description, string? Assembly = null);
+public sealed record SymbolCatalog(SymbolProvider[] Sources, string[] Assemblies);
+public sealed record SymbolAssembly(string FileName);
+public sealed record TypeCheckRequest(string Type);
+public sealed record StructureField(string Offset, string DataType, string Name, string Description);
+public sealed record StructureDraft(string Name, StructureField[] Fields);
+public sealed record StructurePreview(string Text);
 public sealed record SessionRequest(Guid SessionId);
 public sealed record CloseSessionRequest(Guid SessionId, long ExpectedRevision);
 public sealed record SaveProjectRequest(Guid SessionId, string? Path, long ExpectedRevision);
@@ -51,7 +60,7 @@ public sealed record GlobalsPage(IReadOnlyList<GlobalInfo> Items, int Total, int
 // Addresses, when set, finds what points to any of them, as Forms does for a multiple selection.
 public sealed record ReferencesRequest(Guid SessionId, Guid ProgramId, string Address, int Offset = 0, int Count = 100, long? ExpectedRevision = null,
     IReadOnlyList<string>? Addresses = null, SearchView View = SearchView.Default);
-public sealed record SymbolsRequest(Guid SessionId, Guid ProgramId, string Path);
+public sealed record SymbolsRequest(Guid SessionId, Guid ProgramId, string Path, SymbolProvider? Provider = null);
 public sealed record SymbolInfo(string? Address, string? Name, string Type);
 public sealed record SymbolList(string Path, string Source, IReadOnlyList<SymbolInfo> Items, int Total);
 public sealed record JobRequest(Guid JobId);
@@ -62,7 +71,8 @@ public sealed record ProcedureRequest(Guid SessionId, int Offset = 0, int Count 
 public sealed record OutputRequest(Guid SessionId, Guid OutputId, int Offset = 0, int Count = WireProtocol.MaximumChunkLength, long? ExpectedRevision = null);
 
 public sealed record ProgramInfo(Guid Id, string Name, string Architecture);
-public sealed record ProgramDetails(Guid Id, string Name, string Architecture, string Platform, string Path);
+public sealed record ProgramDetails(Guid Id, string Name, string Architecture, string Platform, string Path,
+    string[]? ArchiveFragments = null);
 public sealed record ProjectDetails(Guid SessionId, string InputPath, IReadOnlyList<ProgramDetails> Programs,
     IReadOnlyList<string> MetadataFiles, IReadOnlyList<string> ScriptFiles, long Revision);
 public enum ProjectInputKind { Binary, Metadata, Script }
@@ -139,6 +149,12 @@ public sealed record SearchPage(IReadOnlyList<SearchHit> Items, int Total, int? 
 public sealed record MarkProceduresRequest(Guid SessionId, Guid ProgramId, IReadOnlyList<string> Addresses, string? Architecture, long ExpectedRevision);
 public sealed record MarkTypesRequest(Guid SessionId, Guid ProgramId, IReadOnlyList<string> Addresses, string Type, long ExpectedRevision);
 public sealed record MarkStringsRequest(Guid SessionId, Guid ProgramId, IReadOnlyList<string> Addresses, StringSearchOptions Options, long ExpectedRevision);
+public sealed record CallHierarchyRequest(Guid SessionId, Guid ProgramId, Guid? ProcedureId = null, string? ExternalName = null,
+    int CallerOffset = 0, int CalleeOffset = 0, int Count = 200, long? ExpectedRevision = null);
+public sealed record CallTarget(Guid? ProcedureId, string Name, string? Address);
+public sealed record CallNeighbors(IReadOnlyList<CallTarget> Items, int Total, int? NextOffset);
+public sealed record CallHierarchyPage(CallTarget Focus, CallNeighbors Callers, CallNeighbors Callees, long Revision,
+    string? Signature = null);
 public sealed record CallGraphRequest(Guid SessionId, Guid ProgramId, int Offset = 0, int Count = 200, long? ExpectedRevision = null);
 public sealed record CallGraphNode(Guid ProcedureId, string Name, string Address);
 public sealed record CallGraphEdge(Guid CallerId, Guid CalleeId);

@@ -214,7 +214,8 @@ public sealed partial class MainViewModel
         });
         document.MarkTypeCommand = Selected(async () =>
         {
-            var type = await Dialogs.PromptAsync("Mark type", "Hungarian type (for example i32, pch, ab; arrays span the selection)", "");
+            var type = await Dialogs.MarkTypeAsync($"Hungarian type at {Start()} (i32, pch, ab). Arrays span the selection.",
+                value => client.CheckTypeAsync(value, token));
             if (string.IsNullOrWhiteSpace(type)) return;
             var session = await client.GetSessionAsync(document.SessionId, token);
             var item = await client.MarkTypeAsync(new(session.Id, program.Id, Start(),

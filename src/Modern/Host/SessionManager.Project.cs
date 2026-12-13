@@ -682,8 +682,17 @@ public sealed partial class SessionManager
         var configuration = session.Services!.RequireService<IConfigurationService>();
         var bytes = File.ReadAllBytes(path);
         var unavailable = new List<string>();
+        if (request.Provider is { Assembly: { } assembly } provider)
+        {
+            var plugin = SymbolClasses(assembly).SingleOrDefault(t => t.FullName == provider.Name)
+                ?? throw new RequestException("NoSymbolSource", "Select an installed symbol source class.");
+            return ReadSymbols(plugin, provider.Name)
+                ?? throw new RequestException("NoSymbolSource", "This source cannot read the selected file.");
+        }
         foreach (var definition in configuration.GetSymbolSources())
         {
+            if (request.Provider is { } selected && definition.Name != selected.Name)
+                continue;
             if (string.IsNullOrWhiteSpace(definition.TypeName))
                 continue;
             Type type;
@@ -693,14 +702,20 @@ public sealed partial class SessionManager
                 unavailable.Add(definition.Name ?? definition.TypeName);
                 continue;
             }
+            if (ReadSymbols(type, definition.Name ?? type.Name) is { } result)
+                return result;
+        }
+        throw new RequestException("NoSymbolSource", "No matching symbol source can read this file."
+            + (unavailable.Count > 0 ? $" Configured but unavailable sources: {string.Join(", ", unavailable)}." : ""));
+
+        SymbolList? ReadSymbols(Type type, string name)
+        {
             using var source = (ISymbolSource) Activator.CreateInstance(type)!;
             if (!source.CanLoad(path, bytes))
-                continue;
+                return null;
             var symbols = source.GetAllSymbols();
-            return new SymbolList(path, definition.Name ?? type.Name, symbols.Take(10000).Select(symbol =>
+            return new SymbolList(path, name, symbols.Take(10000).Select(symbol =>
                 new SymbolInfo(symbol.Address.ToString(), symbol.Name, symbol.Type.ToString())).ToArray(), symbols.Count);
         }
-        throw new RequestException("NoSymbolSource", "No configured symbol source can read this file."
-            + (unavailable.Count > 0 ? $" Configured but unavailable sources: {string.Join(", ", unavailable)}." : ""));
     });
 }

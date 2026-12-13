@@ -253,13 +253,9 @@ namespace Reko.Core
         {
             get
             {
-                if (this.encoding is not null)
+                var e = User.TextEncoding ?? Platform.DefaultTextEncoding;
+                if (this.encoding?.CodePage == e.CodePage)
                     return this.encoding;
-                Encoding e;
-                if (User.TextEncoding is not null)
-                    e = User.TextEncoding;
-                else
-                    e = Platform.DefaultTextEncoding;
                 this.encoding = Encoding.GetEncoding(
                     e.CodePage,
                     new EncoderReplacementFallback(),

@@ -3,7 +3,7 @@ using Reko.Modern.Protocol;
 
 namespace Reko.Modern.Avalonia;
 
-public sealed record RecentInput(string Path, RawImageOptions? Raw = null, string? Assembler = null, string? AssemblerLoadAddress = null);
+public sealed record RecentInput(string Path, RawImageOptions? Raw = null, string? Assembler = null, string? AssemblerLoadAddress = null, string[]? Fragments = null);
 
 public sealed class WorkspacePreferences
 {
@@ -33,7 +33,8 @@ public sealed class WorkspacePreferences
     public void Remember(RecentInput input)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var items = Data.RecentInputs.Where(item => !string.Equals(item.Path, input.Path, comparison))
+        var items = Data.RecentInputs.Where(item => !string.Equals(item.Path, input.Path, comparison)
+            || !(item.Fragments ?? []).SequenceEqual(input.Fragments ?? []))
             .Prepend(input).Take(9).ToArray();
         Data = Data with { RecentInputs = items };
         Save();
@@ -50,6 +51,12 @@ public sealed class WorkspacePreferences
     {
         var items = (Data.SearchAreas ?? []).Where(item => item != areas).Prepend(areas).Take(10).ToArray();
         Data = Data with { SearchAreas = items };
+        Save();
+    }
+
+    public void UpdateAppearance(Dictionary<string, PaneStyle> styles, Dictionary<string, string> shortcuts)
+    {
+        Data = Data with { Styles = styles, Shortcuts = shortcuts };
         Save();
     }
 
@@ -77,6 +84,8 @@ public sealed class WorkspacePreferences
 
 public sealed record PreferencesData
 {
+    public Dictionary<string, PaneStyle> Styles { get; init; } = [];
+    public Dictionary<string, string> Shortcuts { get; init; } = [];
     public string Theme { get; init; } = "Dark";
     public double Width { get; init; } = 1280;
     public double Height { get; init; } = 850;

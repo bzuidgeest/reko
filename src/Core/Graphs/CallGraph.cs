@@ -18,6 +18,8 @@
  */
 #endregion
 
+using Reko.Core.Code;
+using Reko.Core.Expressions;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -120,6 +122,25 @@ namespace Reko.Core.Graphs
         public IEnumerable<object> Callees(Statement stm)
         {
             return graphStms.Successors(stm);
+        }
+
+        /// <summary>
+        /// Find procedure constants referenced by a procedure's instructions, including
+        /// imports and calls rewritten as expressions. Used by the call graph navigator.
+        /// </summary>
+        public static IEnumerable<ProcedureBase> ReferencedProcedures(Procedure procedure)
+        {
+            var collector = new CalleeCollector();
+            foreach (var statement in procedure.Statements)
+                statement.Instruction.Accept(collector);
+            return collector.Targets;
+        }
+
+        private sealed class CalleeCollector : InstructionVisitorBase
+        {
+            public readonly HashSet<ProcedureBase> Targets = [];
+
+            public override void VisitProcedureConstant(ProcedureConstant pc) => Targets.Add(pc.Procedure);
         }
 
         /// <summary>

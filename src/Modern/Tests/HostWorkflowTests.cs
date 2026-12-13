@@ -41,6 +41,124 @@ public sealed class HostWorkflowTests
     private ConnectionOptions connection = null!;
     private string binary = null!;
 
+    [AvaloniaTest]
+    public async Task WorkspaceDialogsShowDraftsAndRestoreAppearance()
+    {
+        var path = Path.Combine(directory, "dialog-preferences.json");
+        var preferences = new WorkspacePreferences(path);
+        preferences.UpdateAppearance(new() { ["Memory"] = new("monospace", 16, "#FFFF00", "#112233") },
+            new() { ["Open"] = "Ctrl+Shift+O", ["MarkType"] = "Ctrl+Shift+T" });
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(binary));
+        var window = new MainWindow(new WorkspacePreferences(path)) { DataContext = model };
+        window.Show();
+        try
+        {
+            var dialogs = new WindowDialogs(window);
+            var open = window.KeyBindings.Single(b => b.Gesture.ToString() == "Ctrl+Shift+O");
+            Assert.That(open.Command, Is.SameAs(model.OpenCommand));
+            Assert.That(window.KeyBindings.Any(b => b.Gesture.ToString() == "Ctrl+O"), Is.False);
+            Window Active()
+            {
+                var dialog = window.OwnedWindows.Single();
+                dialog.UpdateLayout();
+                return dialog;
+            }
+            void Click(string caption) => Active().GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, caption))
+                .RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            foreach (var menu in new[] { "OptionsMenu", "BindingsMenu" })
+            {
+                window.FindControl<MenuItem>(menu)!.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                Click("OK");
+                await Task.Yield();
+            }
+            var preview = dialogs.EditStructureAsync(draft => client.PreviewStructureAsync(draft));
+            Active().GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "StructureName").Text = "Example";
+            Click("Add field");
+            var output = Active().GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "StructurePreview");
+            for (int i = 0; i < 80 && output.Text?.Contains("struct Example") != true; ++i) await Task.Delay(25);
+            Assert.That(output.Text, Does.Contain("struct Example"));
+            Assert.That(output.Text!.Split("int32"), Has.Length.EqualTo(3));
+            Click("Close");
+            await preview;
+            var segment = dialogs.EditSegmentAsync(new("text", "4000", 256, "ReadExecute", 8), "x86", new(["x86"], []));
+            Assert.That(Active().GetVisualDescendants().OfType<TextBox>().Select(t => t.Text), Does.Contain("100"));
+            Click("Close");
+            await segment;
+            var symbols = dialogs.SelectSymbolsAsync(await client.GetSymbolSourcesAsync(), _ => Task.FromResult<SymbolProvider[]>([]));
+            Click("Cancel");
+            Assert.That(await symbols, Is.Null);
+            var browse = dialogs.SelectArchiveMemberAsync("test.tar", [new("file", "file", 12, null)]);
+            var tree = Active().GetVisualDescendants().OfType<TreeView>().Single();
+            tree.SelectedItem = tree.Items[0];
+            Click("Open");
+            Assert.That(await browse.WaitAsync(TimeSpan.FromSeconds(1)), Is.EqualTo("file"));
+            await model.ConnectAsync();
+            await model.OpenCommand.ExecuteAsync(null);
+            await model.MemoryCommand.ExecuteAsync(null);
+            window.UpdateLayout();
+            var hex = window.GetVisualDescendants().OfType<HexViewControl>().Single();
+            Assert.That(hex.KeyBindings.Select(b => b.Gesture.ToString()), Does.Contain("Ctrl+Shift+T"));
+            Assert.That(hex.GetValue(StyledView.PaletteProperty)!["Memory"].Size, Is.EqualTo(16));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ArchiveSelectionOpensOnlyTheChosenMember()
+    {
+        var path = Path.Combine(directory, "members.tar");
+        using (var stream = File.Create(path))
+        using (var writer = new System.Formats.Tar.TarWriter(stream, System.Formats.Tar.TarEntryFormat.Ustar))
+            writer.WriteEntry(binary, "folder/test.elf");
+        var listed = await client.OpenOrBrowseAsync(new(path));
+        Assert.That(listed.Session, Is.Null);
+        var member = listed.Entries!.Single().Children!.Single();
+        Assert.That(member.Fragment, Is.EqualTo("folder/test.elf"));
+        Assert.That(member.Length, Is.EqualTo(new FileInfo(binary).Length));
+        var dialogs = new ScriptedDialogs();
+        var preferences = new WorkspacePreferences(Path.Combine(directory, "archive-recent.json"));
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path), preferences: preferences, dialogs: dialogs);
+        await model.ConnectAsync();
+        var count = model.Sessions.Count;
+        await model.OpenCommand.ExecuteAsync(null);
+        Assert.That(model.Sessions.Count, Is.EqualTo(count), "Cancelling must not create a session.");
+        dialogs.ArchiveChoice = entries => entries.Single().Children!.Single().Fragment;
+        await model.OpenCommand.ExecuteAsync(null);
+        var opened = model.SelectedSession!;
+        Assert.That(opened.Programs.Single().Architecture, Is.Not.Empty);
+        Assert.That(model.RecentInputs.Single().Fragments, Is.EqualTo(new[] { member.Fragment }));
+        dialogs.ArchiveChoice = _ => null;
+        await model.OpenRecentCommand.ExecuteAsync(model.RecentInputs.Single());
+        Assert.That(model.SelectedSession!.Id, Is.Not.EqualTo(opened.Id));
+        var second = new HostClient(connection);
+        var regions = await second.GetSegmentsAsync(new(opened.Id, opened.Programs.Single().Id));
+        Assert.That(regions, Is.Not.Empty);
+        var project = Path.Combine(directory, "archive.dcproject");
+        await client.SaveProjectAsync(new(opened.Id, project, opened.Revision));
+        var restored = await client.OpenBinaryAsync(project);
+        Assert.That(restored.Programs.Single().Architecture, Is.EqualTo(opened.Programs.Single().Architecture));
+    }
+
+    [Test]
+    public async Task DialogCatalogsAndStructurePreviewComeFromHost()
+    {
+        var type = await client.CheckTypeAsync("i32");
+        Assert.That(type.Valid, Is.True);
+        Assert.That(type.Name, Does.Contain("32"));
+        Assert.That((await client.CheckTypeAsync("")).Valid, Is.False);
+        var sources = await client.GetSymbolSourcesAsync();
+        Assert.That(sources.Sources.Select(s => s.Name), Does.Contain("pdb"));
+        Assert.That(sources.Assemblies, Does.Contain("Reko.Core.dll"));
+        Assert.That(await client.GetSymbolClassesAsync(new("Reko.Core.dll")), Is.Empty);
+        Assert.That(Assert.ThrowsAsync<HostException>(() => client.GetSymbolClassesAsync(new("../Reko.Core.dll")))!.Code,
+            Is.EqualTo("NoSymbolSource"));
+        var result = await client.PreviewStructureAsync(new("Point", [
+            new("0x10", "int32", "y", "second"), new("8", "int32", "x", "first"), new("?", "char", "z", "")]));
+        Assert.That(result.Text, Does.Contain("struct Point").And.Contain("// 0x10: second").And.Contain("// ???"));
+        Assert.That(result.Text.IndexOf("int32 x;"), Is.LessThan(result.Text.IndexOf("int32 y;")));
+    }
+
+
     [OneTimeSetUp]
     public async Task StartHost()
     {
@@ -440,6 +558,7 @@ public sealed class HostWorkflowTests
         });
         await using var mcp = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
         var tools = await mcp.ListToolsAsync(cancellationToken: timeout.Token);
+        await CheckDialogToolsAsync();
         Assert.That(tools.Select(tool => tool.Name), Does.Contain("reko_open_binary")
             .And.Contain("reko_search_memory").And.Contain("reko_call_graph")
             .And.Contain("reko_edit_procedure_signature").And.Contain("reko_list_resources")
@@ -499,6 +618,88 @@ public sealed class HostWorkflowTests
             ["count"] = 6
         });
         Assert.That(memory.Bytes, Is.EqualTo(new byte[] { 0xB8, 42, 0, 0, 0, 0xC3 }));
+
+        var hierarchy = await Invoke<CallHierarchyPage>("reko_call_hierarchy", new()
+        {
+            ["sessionId"] = session.Id, ["programId"] = procedure.ProgramId,
+            ["procedureId"] = procedure.Id, ["expectedRevision"] = renamed.Revision
+        });
+        Assert.That(hierarchy.Focus.Name, Is.EqualTo("mcp_answer"));
+        Assert.That(hierarchy.Callers.Total, Is.Zero);
+        Assert.That(hierarchy.Callees.Total, Is.Zero);
+
+        var procedureTarget = new Dictionary<string, object?> { ["sessionId"] = session.Id, ["procedureId"] = procedure.Id };
+        var settings = await Invoke<ProcedureUser>("reko_get_procedure_settings", procedureTarget);
+        Assert.That(settings.Name, Is.EqualTo("mcp_answer"));
+        var registers = await Invoke<RegisterValues>("reko_get_register_values", procedureTarget);
+        await Invoke<SessionInfo>("reko_set_register_values", new(procedureTarget)
+        {
+            ["values"] = new[] { new { register = "ecx", value = "2A" } }, ["expectedRevision"] = registers.Revision
+        });
+        var assumptions = await Invoke<RegisterValues>("reko_get_register_values", procedureTarget);
+        Assert.That(assumptions.Values.Single(), Is.EqualTo(new RegisterValue("ecx", "2A")));
+
+        async Task CheckDialogToolsAsync()
+        {
+            Assert.That(tools.Select(tool => tool.Name), Is.SupersetOf(new[]
+            {
+                "reko_open_or_browse", "reko_check_type", "reko_preview_structure", "reko_list_segments",
+                "reko_list_symbol_sources", "reko_list_symbol_classes", "reko_load_symbols", "reko_set_program_properties",
+                "reko_get_register_values", "reko_set_register_values", "reko_get_instruction_register_values",
+                "reko_set_instruction_register_values", "reko_set_text_encoding", "reko_list_text_encodings"
+            }));
+            var preview = await Invoke<StructurePreview>("reko_preview_structure", new()
+            {
+                ["name"] = "Example",
+                ["fields"] = new[] { new { offset = "0x4", name = "count", dataType = "int32", description = "length" } }
+            });
+            Assert.That(preview.Text, Does.Contain("int32 count;").And.Contain("0x4: length"));
+            Assert.That((await Invoke<DeclarationCheck>("reko_check_type", new() { ["type"] = "i32" })).Valid, Is.True);
+            Assert.That((await Invoke<DeclarationCheck>("reko_check_type", new() { ["type"] = "" })).Valid, Is.False);
+            var catalog = await Invoke<SymbolCatalog>("reko_list_symbol_sources", []);
+            Assert.That(catalog.Sources.Select(s => s.Name), Does.Contain("pdb"));
+            Assert.That(await Invoke<SymbolProvider[]>("reko_list_symbol_classes", new() { ["assembly"] = "Reko.Core.dll" }), Is.Empty);
+
+            var path = Path.Combine(directory, $"mcp-{launchThroughHost}.tar");
+            using (var stream = File.Create(path))
+            using (var writer = new System.Formats.Tar.TarWriter(stream, System.Formats.Tar.TarEntryFormat.Ustar))
+                writer.WriteEntry(binary, "sample.elf");
+            var archive = await Invoke<OpenResult>("reko_open_or_browse", new() { ["path"] = path });
+            Assert.That(archive.Session, Is.Null);
+            var fragments = new[] { archive.Entries!.Single().Fragment };
+            var member = (await Invoke<OpenResult>("reko_open_or_browse", new()
+            {
+                ["path"] = path, ["fragments"] = fragments
+            })).Session!;
+            var project = await Invoke<ProjectDetails>("reko_project_details", new() { ["sessionId"] = member.Id });
+            Assert.That(project.Programs.Single().ArchiveFragments, Is.EqualTo(fragments));
+            var target = new Dictionary<string, object?> { ["sessionId"] = member.Id, ["programId"] = member.Programs.Single().Id };
+            Assert.That(await Invoke<SegmentInfo[]>("reko_list_segments", target), Is.Not.Empty);
+            var properties = await Invoke<ProgramProperties>("reko_program_properties", target);
+            await Invoke<SessionInfo>("reko_set_program_properties", new(target)
+            {
+                ["platform"] = properties.Platform, ["outputFilePolicy"] = "Segment", ["heuristics"] = properties.Heuristics,
+                ["onLoadScriptEnabled"] = false, ["onLoadScript"] = null, ["expectedRevision"] = properties.Revision
+            });
+            properties = await Invoke<ProgramProperties>("reko_program_properties", target);
+            Assert.That(properties.OutputFilePolicy, Is.EqualTo("Segment"));
+            var encoding = properties.TextEncoding == "iso-8859-1" ? "utf-8" : "iso-8859-1";
+            var edit = new Dictionary<string, object?>(target) { ["encoding"] = encoding, ["expectedRevision"] = properties.Revision };
+            var updated = await Invoke<SessionInfo>("reko_set_text_encoding", edit);
+            Assert.That(updated.Revision, Is.GreaterThan(properties.Revision));
+            Assert.That((await Invoke<ProgramProperties>("reko_program_properties", target)).TextEncoding, Is.EqualTo(encoding));
+            Assert.That((await mcp.CallToolAsync("reko_set_text_encoding", edit, cancellationToken: timeout.Token)).IsError, Is.True);
+            if (!launchThroughHost)
+            {
+                var shared = await client.GetProgramPropertiesAsync(new(member.Id, member.Programs.Single().Id));
+                Assert.That(shared.TextEncoding, Is.EqualTo(encoding));
+                Assert.That(shared.Revision, Is.EqualTo(updated.Revision));
+                var changed = await client.SetTextEncodingAsync(new(member.Id, shared.ProgramId, "utf-8", shared.Revision));
+                var readBack = await Invoke<ProgramProperties>("reko_program_properties", target);
+                Assert.That(readBack.TextEncoding, Is.EqualTo("utf-8"));
+                Assert.That(readBack.Revision, Is.EqualTo(changed.Revision));
+            }
+        }
 
         async Task<T> Invoke<T>(string name, Dictionary<string, object?> arguments)
         {
@@ -1188,6 +1389,12 @@ public sealed class HostWorkflowTests
 
     private sealed class ScriptedDialogs : IWorkspaceDialogs
     {
+        public Task<string?> SelectArchiveMemberAsync(string title, ArchiveItem[] entries) => Task.FromResult(ArchiveChoice(entries));
+        public Func<ArchiveItem[], string?> ArchiveChoice { get; set; } = _ => null;
+        public Task<SymbolSelection?> SelectSymbolsAsync(SymbolCatalog catalog, Func<string, Task<SymbolProvider[]>> inspect) =>
+            Task.FromResult<SymbolSelection?>(null);
+        public Task EditStructureAsync(Func<StructureDraft, Task<StructurePreview>> preview) => Task.CompletedTask;
+        public Task EditSegmentAsync(MemoryRegionInfo? segment, string architecture, FormatCatalog catalog) => Task.CompletedTask;
         public Queue<string?> Files { get; } = new();
         public Queue<string?> Prompts { get; } = new();
         public ConfirmResult Confirm { get; set; } = ConfirmResult.No;
@@ -1212,6 +1419,7 @@ public sealed class HostWorkflowTests
         }
         public Task<string?> ChooseOpenFileAsync(string title) => Task.FromResult(Files.Dequeue());
         public Task<string?> ChooseSaveFileAsync(string title, string extension, string suggestedName) => Task.FromResult(Files.Dequeue());
+        public Task<string?> MarkTypeAsync(string hint, Func<string, Task<DeclarationCheck>> check) => Task.FromResult(Prompts.Dequeue());
         public Task<string?> PromptAsync(string title, string label, string initial) => Task.FromResult(Prompts.Dequeue());
         public List<DeclarationCheck> DeclarationChecks { get; } = [];
         public async Task<string?> EditDeclarationAsync(string hint, string? text, Func<string, Task<DeclarationCheck>> check)
@@ -1370,6 +1578,85 @@ public sealed class HostWorkflowTests
     }
 
     [AvaloniaTest]
+    public async Task CallHierarchyFollowsBothDirectionsAndKeepsLocalHistory()
+    {
+        var path = Path.Combine(directory, "hierarchy.raw");
+        // A calls B twice and C once. B also calls C.
+        File.WriteAllBytes(path, [
+            0xE8, 11, 0, 0, 0, 0xE8, 6, 0, 0, 0, 0xE8, 7, 0, 0, 0, 0xC3,
+            0xE8, 1, 0, 0, 0, 0xC3, 0xB8, 42, 0, 0, 0, 0xC3
+        ]);
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            _ => Task.FromResult<RawImageOptions?>(new("x86-protected-32", "elf-neutral", "00400000", "00400000")));
+        var window = new MainWindow { DataContext = model };
+        window.Show();
+        try
+        {
+            await model.ConnectAsync();
+            await model.OpenRawCommand.ExecuteAsync(null);
+            await model.ScanCommand.ExecuteAsync(null);
+            var session = model.SelectedSession!;
+            var program = session.Programs.Single();
+            var procedures = model.Procedures.OrderBy(p => p.Address).ToArray();
+            Assert.That(procedures.Length, Is.EqualTo(3), model.Status);
+            var (a, b, c) = (procedures[0], procedures[1], procedures[2]);
+            var request = new CallHierarchyRequest(session.Id, program.Id, c.Id, Count: 1, ExpectedRevision: session.Revision);
+            var first = await client.GetCallHierarchyAsync(request);
+            var second = await client.GetCallHierarchyAsync(request with { CallerOffset = first.Callers.NextOffset!.Value });
+            Assert.That(first.Callers.Total, Is.EqualTo(2));
+            Assert.That(first.Callers.Items.Concat(second.Callers.Items).Select(x => x.ProcedureId), Is.EquivalentTo(new[] { a.Id, b.Id }));
+            Assert.That(second.Callers.NextOffset, Is.Null);
+            Assert.That(first.Callees.Items, Is.Empty);
+            Assert.That(Assert.ThrowsAsync<HostException>(() => client.GetCallHierarchyAsync(request with { Count = 201 }))!.Code,
+                Is.EqualTo("InvalidRange"));
+            Assert.That(Assert.ThrowsAsync<HostException>(() => client.GetCallHierarchyAsync(request with { ProcedureId = Guid.NewGuid() }))!.Code,
+                Is.EqualTo("UnknownProcedure"));
+
+            model.SelectedProcedure = b;
+            Assert.That(model.ShowCallHierarchyCommand.CanExecute(null), Is.True);
+            await model.ShowCallHierarchyCommand.ExecuteAsync(null);
+            Assert.That(model.Hierarchy?.Focus.ProcedureId, Is.EqualTo(b.Id), model.Status);
+            Assert.That(model.Callers.Items.Single().Target.ProcedureId, Is.EqualTo(a.Id));
+            Assert.That(model.Callees.Items.Single().Target.ProcedureId, Is.EqualTo(c.Id));
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var lists = window.GetVisualDescendants().OfType<ListBox>().Where(l => l.DataContext is CallBranch).ToArray();
+            Assert.That(lists, Has.Length.EqualTo(2));
+            var callers = lists.Single(l => l.DataContext == model.Callers);
+            callers.SelectedIndex = 0;
+            Assert.That(callers.KeyBindings.Single().Command, Is.SameAs(model.Callers.NavigateCommand));
+            await model.Callers.NavigateCommand.ExecuteAsync(null);
+            Assert.That(model.Hierarchy?.Focus.ProcedureId, Is.EqualTo(a.Id), model.Status);
+            Assert.That(model.Callees.Items.Count, Is.EqualTo(2), "Repeated calls should appear once.");
+            Assert.That(model.Callees.Items.Single(item => item.Target.ProcedureId == b.Id).Visited, Is.True);
+            Assert.That(model.Callees.Items.Single(item => item.Target.ProcedureId == c.Id).Visited, Is.False);
+            await model.CallBackCommand.ExecuteAsync(null);
+            Assert.That(model.Hierarchy?.Focus.ProcedureId, Is.EqualTo(b.Id));
+            await model.CallForwardCommand.ExecuteAsync(null);
+            Assert.That(model.Hierarchy?.Focus.ProcedureId, Is.EqualTo(a.Id));
+            await model.CallBackCommand.ExecuteAsync(null);
+            model.Callees.Selected = model.Callees.Items.Single();
+            await model.Callees.NavigateCommand.ExecuteAsync(null);
+            Assert.That(model.Hierarchy?.Focus.ProcedureId, Is.EqualTo(c.Id));
+            Assert.That(model.CallForwardCommand.CanExecute(null), Is.False);
+            await model.OpenFocusedCallCommand.ExecuteAsync(null);
+            Assert.That(model.OpenDocuments.OfType<CodeDocument>().Single().OpenedProcedure?.Id, Is.EqualTo(c.Id));
+            Assert.That((await client.GetSessionAsync(session.Id)).Revision, Is.EqualTo(session.Revision));
+            await model.DecompileCommand.ExecuteAsync(null);
+            Assert.That(model.Hierarchy?.Revision, Is.EqualTo(model.SelectedSession!.Revision), model.Status);
+            var updated = await client.RenameProcedureAsync(new(session.Id, c.Id, "new_leaf", model.SelectedSession.Revision));
+            await model.RefreshCommand.ExecuteAsync(null);
+            Assert.That(model.Hierarchy?.Focus.Name, Is.EqualTo("new_leaf"), model.Status);
+            Assert.That(model.Hierarchy?.Revision, Is.EqualTo(updated.Revision));
+            Assert.That(Assert.ThrowsAsync<HostException>(() => client.GetCallHierarchyAsync(request))!.Code, Is.EqualTo("StaleRevision"));
+            await model.LoadCallGraphCommand.ExecuteAsync(null);
+            Assert.That(model.ShowingHierarchy, Is.False);
+            Assert.That(model.CallGraphNodes.Select(n => n.Name), Does.Contain("new_leaf"));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task ProcedureFilterSearchesAllPagesAndRejectsStaleRequests()
     {
         const int calleeCount = 210;
@@ -1400,6 +1687,17 @@ public sealed class HostWorkflowTests
         var tail = await client.CallAsync<ProcedurePage>("procedures.list",
             new ProcedureRequest(session.Id, first.NextOffset!.Value));
         var target = tail.Items.Last();
+        model.SelectedProcedure = target;
+        await model.ShowCallHierarchyCommand.ExecuteAsync(null);
+        Assert.That(model.Hierarchy?.Focus.ProcedureId, Is.EqualTo(target.Id), model.Status);
+        Assert.That(model.CallGraphNodes, Is.Empty, "Focusing an off-page procedure must not load the whole graph.");
+        model.Callers.Selected = model.Callers.Items.Single();
+        await model.Callers.NavigateCommand.ExecuteAsync(null);
+        Assert.That(model.Callees.Items, Has.Count.EqualTo(200));
+        Assert.That(model.Callees.HasMore, Is.True);
+        await model.Callees.MoreCommand.ExecuteAsync(null);
+        Assert.That(model.Callees.Items.Select(link => link.Target.ProcedureId).Distinct().Count(), Is.EqualTo(calleeCount));
+        Assert.That(model.Callees.HasMore, Is.False);
         var filter = target.Name.ToUpperInvariant();
         var matched = await client.CallAsync<ProcedurePage>("procedures.list",
             new ProcedureRequest(session.Id, Filter: filter));
@@ -1644,6 +1942,20 @@ public sealed class HostWorkflowTests
         Assert.That(procedures.Items, Has.Count.EqualTo(1));
         var all = await client.GetProceduresAsync(session.Id);
         Assert.That(all.Items.Select(item => item.Id), Does.Contain(procedures.Items[0].Id));
+        CallTarget? external = null;
+        foreach (var caller in all.Items)
+        {
+            var calls = await client.GetCallHierarchyAsync(new(session.Id, program.Id, caller.Id, ExpectedRevision: session.Revision));
+            external = calls.Callees.Items.FirstOrDefault(target => target.ProcedureId is null);
+            if (external is null) continue;
+            var incoming = await client.GetCallHierarchyAsync(new(session.Id, program.Id, ExternalName: external.Name,
+                ExpectedRevision: session.Revision));
+            Assert.That(incoming.Focus, Is.EqualTo(external));
+            Assert.That(incoming.Callers.Items.Select(item => item.ProcedureId), Does.Contain(caller.Id));
+            Assert.That(incoming.Callees.Total, Is.Zero);
+            break;
+        }
+        Assert.That(external, Is.Not.Null, "The PE sample should reference external procedures.");
         foreach (var segment in segments.Where(segment => segment.GlobalCount > 0))
         {
             var globals = await client.GetGlobalsAsync(new(session.Id, program.Id, segment.Region.Address));
