@@ -67,32 +67,22 @@ namespace Reko.UserInterfaces.WindowsForms
         {
             Graph graph = new Graph();
             var cfgGen = new CfgGraphGenerator(graph, uiPreferences, factory, g, defaultFont);
-            cfgGen.Traverse(proc.EntryBlock.Succ[0]);
+            cfgGen.Traverse(proc);
             graph.Attr.LayerDirection = LayerDirection.TB;
             return graph;
         }
 
-        public void Traverse(Block block)
+        public void Traverse(Procedure proc)
         {
-            var q = new Queue<Block>();
-            q.Enqueue(block);
-            while (q.TryDequeue(out var b))
+            var flowGraph = Reko.Core.Graphs.ProcedureFlowGraph.Create(proc);
+            foreach (var b in flowGraph.Blocks)
             {
-                if (visited.Contains(b))
-                    continue;
-                visited.Add(b);
-                Debug.Print("Node {0}", b.DisplayName);
                 visited.Add(b);
                 CreateGraphNode(b);
-                foreach (var pred in b.Pred.Where(p => p != block.Procedure.EntryBlock))
-                {
-                    Debug.Print("Edge {0} - {1}", pred.DisplayName, b.DisplayName);
-                    graph.AddEdge(pred.DisplayName, b.DisplayName);
-                }
-                foreach (var succ in b.Succ)
-                {
-                    q.Enqueue(succ);
-                }
+            }
+            foreach (var (from, to) in flowGraph.Edges)
+            {
+                graph.AddEdge(from.DisplayName, to.DisplayName);
             }
         }
 

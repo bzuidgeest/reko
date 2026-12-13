@@ -870,24 +870,27 @@ public sealed class HostWorkflowTests
             Assert.That(model.Status, Does.StartWith("Scanned"), model.Status);
             Assert.That(model.Procedures.Count, Is.GreaterThan(0));
             model.SelectedProcedure = model.Procedures.First();
-            Assert.That(model.OpenProcedureCommand.CanExecute(null), Is.False);
+            Assert.That(model.OpenProcedureCommand.CanExecute(null), Is.True, "Forms shows intermediate code after scanning.");
             await model.NavigateProcedureCommand.ExecuteAsync(null);
-            Assert.That(model.OpenDocuments.Any(document => document.Text.Contains("mov", StringComparison.Ordinal)), Is.True);
+            var scannedCode = model.OpenDocuments.OfType<CodeDocument>().Single();
+            Assert.That(scannedCode.Stage, Is.EqualTo(AnalysisStage.Scanned));
+            Assert.That(scannedCode.Listing.Any(line => line.Spans.Any(span => span.Style == "mnemonic" && span.Text == "mov")), Is.True);
             await model.DecompileCommand.ExecuteAsync(null);
             Assert.That(model.Status, Does.StartWith("Completed"), model.Status);
             Assert.That(model.Procedures.Count, Is.GreaterThan(0));
             window.UpdateLayout();
             global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.That(window.GetVisualDescendants().OfType<TextBox>().Any(box =>
-                box.Text?.Contains("return", StringComparison.Ordinal) == true), Is.True,
-                "The docked document must render real decompiler output. Visible text boxes: " +
-                string.Join(" | ", window.GetVisualDescendants().OfType<TextBox>().Select(box => box.Text)));
+            var views = window.GetVisualDescendants().OfType<CodeViewControl>().ToArray();
+            Assert.That(views.Any(view => view.Lines?.Any(line => CodeViewControl.TextOf(line).Contains("return42.h"))
+                == true && view.Lines.Any(line => line.Spans.Any(span => span.Style == "keyword"))), Is.True,
+                "The docked document must render real, syntax-colored decompiler output.");
             model.SelectedProcedure = model.Procedures.First();
             await model.OpenProcedureCommand.ExecuteAsync(null);
             await model.DisassemblyCommand.ExecuteAsync(null);
             window.UpdateLayout();
             global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Assert.That(window.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text?.Contains("mov", StringComparison.Ordinal) == true), Is.True);
+            Assert.That(window.GetVisualDescendants().OfType<CodeViewControl>().Any(view =>
+                view.Lines?.Any(line => CodeViewControl.TextOf(line).Contains("mov", StringComparison.Ordinal)) == true), Is.True);
             await model.MemoryCommand.ExecuteAsync(null);
             var memory = model.OpenDocuments.OfType<MemoryDocument>().Single();
             Assert.That(memory.Disassembly, Does.Contain("mov"));
@@ -1210,6 +1213,22 @@ public sealed class HostWorkflowTests
         public Task<string?> ChooseOpenFileAsync(string title) => Task.FromResult(Files.Dequeue());
         public Task<string?> ChooseSaveFileAsync(string title, string extension, string suggestedName) => Task.FromResult(Files.Dequeue());
         public Task<string?> PromptAsync(string title, string label, string initial) => Task.FromResult(Prompts.Dequeue());
+        public List<DeclarationCheck> DeclarationChecks { get; } = [];
+        public async Task<string?> EditDeclarationAsync(string hint, string? text, Func<string, Task<DeclarationCheck>> check)
+        {
+            var answer = Prompts.Dequeue();
+            if (answer is not null) DeclarationChecks.Add(await check(answer));
+            return answer;
+        }
+        public Task<string?> EditCommentAsync(string hint, string? text) => Task.FromResult(Prompts.Dequeue());
+        public Queue<StringSearchOptions?> StringSearches { get; } = new();
+        public IReadOnlyList<string> RecentSearchAreas { get; private set; } = [];
+        public Task<StringSearchOptions?> FindStringsAsync(IReadOnlyList<string> recentAreas, IReadOnlyList<MemoryRegionInfo> segments,
+            Func<string, Task<SearchAreaCheck>> checkArea)
+        {
+            RecentSearchAreas = recentAreas;
+            return Task.FromResult(StringSearches.Dequeue());
+        }
         public Task<ConfirmResult> ConfirmAsync(string title, string message) => Task.FromResult(Confirm);
         public Task<ProgramPropertiesEdit?> EditProgramPropertiesAsync(ProgramProperties properties, bool editable) =>
             Task.FromResult(Properties(properties));
@@ -1259,7 +1278,7 @@ public sealed class HostWorkflowTests
             Assert.That(model.SelectedProcedure, Is.EqualTo(procedureNode.Item));
             await model.OpenProjectNodeCommand.ExecuteAsync(null);
             var procedure = (ProcedureInfo) procedureNode.Item!;
-            Assert.That(model.OpenDocuments.Any(document => document.Id == procedure.Id.ToString()), Is.True, model.Status);
+            Assert.That(model.OpenDocuments.OfType<CodeDocument>().Any(document => document.OpenedProcedure?.Id == procedure.Id), Is.True, model.Status);
             await model.ShowCallHierarchyCommand.ExecuteAsync(null);
             Assert.That(model.SelectedCallGraphNode?.ProcedureId, Is.EqualTo(procedure.Id), model.Status);
             dialogs.Prompts.Enqueue("browser_renamed");
@@ -1279,7 +1298,7 @@ public sealed class HostWorkflowTests
             window.UpdateLayout();
             global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             model.ArrangeDocumentsCommand.Execute("TileVertical");
-            var documents = (Dock.Model.Controls.IDocumentDock) model.OpenDocuments.First(document => document.Id == procedure.Id.ToString()).Owner!;
+            var documents = (Dock.Model.Controls.IDocumentDock) model.OpenDocuments.OfType<CodeDocument>().First(document => document.OpenedProcedure?.Id == procedure.Id).Owner!;
             Assert.That(documents.LayoutMode, Is.EqualTo(Dock.Model.Core.DocumentLayoutMode.Mdi));
             Assert.That(model.OpenDocuments.Where(document => document.Owner == documents).Select(document => document.MdiBounds.Width).Distinct().Count(),
                 Is.GreaterThanOrEqualTo(1));
@@ -1733,6 +1752,327 @@ public sealed class HostWorkflowTests
     }
 
     [Test]
+    public async Task AnalysisPhasesCodeViewsAndUserDeclarationsSurviveRestart()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        var store = Path.Combine(directory, $"phases-{Guid.NewGuid():N}");
+        SessionInfo session;
+        ProcedureInfo target;
+        string label;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(path);
+            Assert.That((await WaitAsync(first, first.StartNextPhase(session.Id))).Stage, Is.EqualTo("Scanned"));
+            session = first.GetSession(session.Id);
+            Assert.That(session.AnalysisStage, Is.EqualTo(AnalysisStage.Scanned));
+            target = first.GetProcedures(new(session.Id, BaseFilter: ProcedureFilter.Leaves)).Items[0];
+            var programId = target.ProgramId;
+
+            var ir = await first.GetProcedureCodeAsync(new(session.Id, target.Id));
+            Assert.That(ir.Stage, Is.EqualTo(AnalysisStage.Scanned));
+            Assert.That(ir.Code.Lines.SelectMany(line => line.Spans).Any(span => span.TargetKind == "block" && span.Style == "label"), Is.True);
+            var listing = await first.GetListingAsync(new(session.Id, programId, target.Address, 20));
+            Assert.That(listing.Lines[0].Kind, Is.EqualTo("label"));
+            Assert.That(listing.Lines[0].Spans[0].ProcedureId, Is.EqualTo(target.Id));
+            Assert.That(listing.Lines.Where(line => line.Kind == "code").SelectMany(line => line.Spans).Any(span => span.Style == "mnemonic"), Is.True);
+            Assert.That(listing.NextAddress, Is.Not.Null);
+
+            var graph = await first.GetFlowGraphAsync(new(session.Id, target.Id));
+            Assert.That(graph.Nodes, Is.Not.Empty);
+            Assert.That(graph.Nodes[0].Lines, Is.Not.Empty);
+            Assert.That(graph.Edges.All(edge => graph.Nodes.Any(node => node.Id == edge.From) && graph.Nodes.Any(node => node.Id == edge.To)), Is.True);
+            label = graph.Nodes[0].Id;
+            if (graph.Nodes.Count > 1)
+            {
+                var conflict = Assert.ThrowsAsync<RequestException>(() => first.SetBlockLabelAsync(
+                    new(session.Id, target.Id, label, graph.Nodes[1].Id, session.Revision)));
+                Assert.That(conflict!.Code, Is.EqualTo("InvalidLabel"));
+            }
+            session = await first.SetBlockLabelAsync(new(session.Id, target.Id, label, "start_here", session.Revision));
+            Assert.That((await first.GetFlowGraphAsync(new(session.Id, target.Id))).Nodes[0].Name, Is.EqualTo("start_here"));
+            Assert.That((await first.GetProcedureCodeAsync(new(session.Id, target.Id))).Code.Lines
+                .SelectMany(line => line.Spans).Any(span => span.Text == "start_here"), Is.True);
+
+            session = await first.SetCommentAsync(new(session.Id, programId, target.Address, "Entry of the leaf", session.Revision));
+            listing = await first.GetListingAsync(new(session.Id, programId, target.Address, 20));
+            Assert.That(listing.Lines[0].Spans[0].Text, Is.EqualTo("; Entry of the leaf"));
+            Assert.That(listing.Lines[1].Kind, Is.EqualTo("label"));
+
+            var declaration = await first.GetDeclarationAsync(new(session.Id, programId, target.Address));
+            Assert.That(declaration.IsProcedure && declaration.Text == target.Name, Is.True);
+            Assert.That((await first.CheckDeclarationAsync(new(session.Id, programId, target.Address, "int g;"))).Valid, Is.False,
+                "Global declarations are not accepted where a procedure starts.");
+            Assert.That(await first.CheckDeclarationAsync(new(session.Id, programId, target.Address, "int renamed_leaf(int x)")),
+                Is.EqualTo(new DeclarationCheck(true, "Signature", "renamed_leaf", null)));
+            session = await first.SetDeclarationAsync(new(session.Id, programId, target.Address, "int renamed_leaf(int x)", session.Revision));
+            var renamed = first.GetProcedures(new(session.Id, Filter: "renamed_leaf")).Items.Single();
+            Assert.That(renamed.Id, Is.EqualTo(target.Id));
+            Assert.That(renamed.Signature, Is.EqualTo("int renamed_leaf(int x)"));
+
+            var data = (await first.GetMemoryMapAsync(new(session.Id, programId))).First(region => region.Name == ".data");
+            Assert.That((await first.CheckDeclarationAsync(new(session.Id, programId, data.Address, "int g_counter;"))).Kind, Is.EqualTo("Global"));
+            session = await first.SetDeclarationAsync(new(session.Id, programId, data.Address, "int g_counter;", session.Revision));
+            var globals = await first.GetGlobalsCodeAsync(new(session.Id, programId, data.Address));
+            Assert.That(globals.Lines.Any(line => line.Address == data.Address && string.Concat(line.Spans.Select(span => span.Text)).Contains("g_counter")), Is.True);
+            var unscanned = await first.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Unscanned));
+            Assert.That(unscanned.View, Is.EqualTo(SearchView.Code), "Forms renders unscanned fragments as code.");
+            Assert.That(unscanned.Items.All(hit => hit.Kind == "unknown" && hit.Length > 0), Is.True);
+
+            Assert.That((await WaitAsync(first, first.StartNextPhase(session.Id))).Stage, Is.EqualTo("Analyzed"));
+            session = first.GetSession(session.Id);
+            Assert.That((await first.GetProcedureCodeAsync(new(session.Id, target.Id))).Stage, Is.EqualTo(AnalysisStage.Analyzed));
+            var refused = Assert.ThrowsAsync<RequestException>(() => first.MarkProcedureAsync(new(session.Id, programId, data.Address, null, session.Revision)));
+            Assert.That(refused!.Code, Is.EqualTo("AnalysisCompleted"));
+            Assert.That((await WaitAsync(first, first.StartNextPhase(session.Id))).Stage, Is.EqualTo("Completed"));
+            session = first.GetSession(session.Id);
+            Assert.That(Assert.Throws<RequestException>(() => first.StartNextPhase(session.Id))!.Code, Is.EqualTo("AlreadyStarted"));
+            Assert.That(first.ListOutputs(session.Id).Any(output => first.GetOutput(new(session.Id, output.Id)).Text.Contains("renamed_leaf")), Is.True);
+            var structured = await first.GetProcedureCodeAsync(new(session.Id, target.Id));
+            Assert.That(structured.Code.Lines.SelectMany(line => line.Spans).Any(span => span.Style == "keyword"), Is.True);
+
+            var stale = Assert.ThrowsAsync<RequestException>(() => first.RestartAsync(new(session.Id, session.Revision - 1)));
+            Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+            session = await first.RestartAsync(new(session.Id, session.Revision));
+            Assert.That(session.AnalysisStage == AnalysisStage.Initial && session.JobId is null, Is.True);
+            Assert.That(Assert.Throws<RequestException>(() => first.GetProcedures(new(session.Id)))!.Code, Is.EqualTo("NotReady"));
+            Assert.That(first.GetState().Sessions.Single(item => item.Session.Id == session.Id).ProcedureCount, Is.Zero);
+            Assert.That((await first.GetCommentAsync(new(session.Id, programId, target.Address))).Text, Is.EqualTo("Entry of the leaf"));
+            Assert.That((await WaitAsync(first, first.StartNextPhase(session.Id))).Stage, Is.EqualTo("Scanned"));
+            session = first.GetSession(session.Id);
+            Assert.That((await first.GetFlowGraphAsync(new(session.Id, target.Id))).Nodes.Single(node => node.Id == label).Name, Is.EqualTo("start_here"),
+                "Block labels are replayed before scanning after a restart.");
+            Assert.That((await WaitAsync(first, first.Start(session.Id))).State, Is.EqualTo(JobState.Completed));
+            session = first.GetSession(session.Id);
+            Assert.That(first.GetProcedures(new(session.Id, Filter: "renamed_leaf")).Items.Single().Id, Is.EqualTo(target.Id),
+                "Restarting must keep procedure identity and user declarations.");
+            Assert.That(first.ListOutputs(session.Id).Any(output => first.GetOutput(new(session.Id, output.Id)).Text.Contains("Entry of the leaf")), Is.True,
+                "Comments are injected by the scanner after a restart.");
+        }
+        await using var restored = new SessionManager(runtime!, store);
+        Assert.That(restored.GetProcedures(new(session.Id, Filter: "renamed_leaf")).Items.Single().Id, Is.EqualTo(target.Id));
+        Assert.That((await restored.GetProcedureAsync(new(session.Id, target.Id))).Source.Text, Does.Contain("renamed_leaf"));
+    }
+
+    [Test]
+    public async Task CodeViewIsAWholeProgramVirtualDocumentSynchronizedLikeForms()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        await using var host = new SessionManager(runtime!, Path.Combine(directory, $"codeview-{Guid.NewGuid():N}"));
+        var session = await host.OpenAsync(path);
+        Assert.That((await WaitAsync(host, host.StartScan(session.Id))).State, Is.EqualTo(JobState.Completed));
+        session = host.GetSession(session.Id);
+        var programId = session.Programs.Single().Id;
+        var procedures = host.GetProcedures(new(session.Id)).Items;
+        var info = await host.GetCodeViewAsync(new(session.Id, programId));
+        Assert.That(info.ListingLines, Is.GreaterThan(1000));
+        Assert.That(info.CodeLines, Is.GreaterThan(procedures.Count));
+
+        async Task<List<CodeLine>> ReadAll(CodePane pane, int total, string? segment = null)
+        {
+            var lines = new List<CodeLine>();
+            for (int? offset = 0; offset is { } next;)
+            {
+                var page = await host.GetCodeViewLinesAsync(new(session.Id, programId, pane, next, 1000, segment));
+                Assert.That(page.Total, Is.EqualTo(total));
+                lines.AddRange(page.Lines);
+                offset = page.NextOffset;
+            }
+            return lines;
+        }
+        var listing = await ReadAll(CodePane.Listing, info.ListingLines);
+        var code = await ReadAll(CodePane.Code, info.CodeLines);
+        Assert.That(listing, Has.Count.EqualTo(info.ListingLines));
+        Assert.That(code, Has.Count.EqualTo(info.CodeLines));
+        Assert.That(listing.Select(line => line.Kind).Distinct(), Is.SupersetOf(new[] { "label", "code", "data", "unknown" }));
+        Assert.That(listing.Where(line => line.Kind == "label").Select(line => line.Spans[0].ProcedureId).Distinct().Count(),
+            Is.EqualTo(listing.Count(line => line.Kind == "label")), "Each procedure entry is labelled once.");
+        var target = procedures.First(procedure => listing.Any(line => line.Kind == "label" && line.Spans[0].ProcedureId == procedure.Id));
+        Assert.That(code.Count(line => line.ProcedureId == target.Id), Is.GreaterThan(2));
+
+        var position = await host.LocateInCodeViewAsync(new(session.Id, programId, target.Address));
+        Assert.That(listing[position.ListingLine].Kind, Is.EqualTo("label"));
+        Assert.That(position.ProcedureId, Is.EqualTo(target.Id));
+        Assert.That(position.ProcedureName, Is.EqualTo(target.Name));
+        Assert.That(code.FindIndex(line => line.ProcedureId == target.Id), Is.EqualTo(position.CodeLine),
+            "The top of a procedure in the listing shows the top of its code.");
+        var back = await host.SyncCodeViewAsync(new(session.Id, programId, CodePane.Code, position.CodeLine));
+        Assert.That(back.ListingLine, Is.EqualTo(position.ListingLine));
+        var lastOfTarget = code.FindLastIndex(line => line.ProcedureId == target.Id);
+        var inside = await host.SyncCodeViewAsync(new(session.Id, programId, CodePane.Listing, position.ListingLine + 2));
+        Assert.That(inside.CodeLine, Is.InRange(position.CodeLine, lastOfTarget));
+        Assert.That(inside.ProcedureId, Is.EqualTo(target.Id));
+        var unknown = listing.FindIndex(line => line.Kind == "unknown");
+        var between = await host.SyncCodeViewAsync(new(session.Id, programId, CodePane.Listing, unknown));
+        Assert.That(between.CodeLine, Is.InRange(0, info.CodeLines - 1), "Lines without code map to the end of the preceding code.");
+
+        session = await host.SetCommentAsync(new(session.Id, programId, target.Address, "first\nsecond", session.Revision));
+        var updated = await host.GetCodeViewAsync(new(session.Id, programId));
+        Assert.That(updated.ListingLines, Is.EqualTo(info.ListingLines + 2));
+        position = await host.LocateInCodeViewAsync(new(session.Id, programId, target.Address));
+        var top = await host.GetCodeViewLinesAsync(new(session.Id, programId, CodePane.Listing, position.ListingLine, 3));
+        Assert.That(top.Lines.Select(line => line.Kind), Is.EqualTo(new[] { "comment", "comment", "label" }));
+        Assert.That(top.Lines[1].Spans[0].Text, Is.EqualTo("; second"));
+        var stale = Assert.ThrowsAsync<RequestException>(() => host.GetCodeViewLinesAsync(new(session.Id, programId, CodePane.Listing,
+            ExpectedRevision: info.Revision)));
+        Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+
+        var data = (await host.GetMemoryMapAsync(new(session.Id, programId))).First(region => region.Name == ".data");
+        session = await host.SetDeclarationAsync(new(session.Id, programId, data.Address, "int g_view;", session.Revision));
+        var globals = await host.GetCodeViewAsync(new(session.Id, programId, data.Address));
+        var globalLines = await ReadAll(CodePane.Code, globals.CodeLines, data.Address);
+        Assert.That(globalLines.All(line => line.ProcedureId is null), Is.True, "Globals views show only the segment's globals.");
+        Assert.That(globalLines.Any(line => CodeViewControl.TextOf(line).Contains("g_view")), Is.True);
+        var located = await host.LocateInCodeViewAsync(new(session.Id, programId, data.Address, data.Address));
+        Assert.That(globalLines[located.CodeLine].Address, Is.EqualTo(data.Address));
+
+        var large = Path.Combine(directory, $"codeview-large-{Guid.NewGuid():N}.raw");
+        await File.WriteAllBytesAsync(large, new byte[4 * 1024 * 1024]);
+        var raw = await host.OpenAsync(new OpenBinaryRequest(large, new("x86-protected-32", "elf-neutral", "00400000", "00400000")));
+        var rawProgram = raw.Programs.Single().Id;
+        var watch = Stopwatch.StartNew();
+        var rawInfo = await host.GetCodeViewAsync(new(raw.Id, rawProgram));
+        Assert.That(rawInfo.ListingLines, Is.EqualTo(4 * 1024 * 1024 / 16));
+        var last = await host.GetCodeViewLinesAsync(new(raw.Id, rawProgram, CodePane.Listing, rawInfo.ListingLines - 1, 1));
+        Assert.That(last.Lines.Single().Address, Is.EqualTo("007FFFF0"));
+        Assert.That((await host.LocateInCodeViewAsync(new(raw.Id, rawProgram, "00600008"))).ListingLine, Is.EqualTo(0x200000 / 16));
+        Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)), "Large images are paged, not rendered whole.");
+    }
+
+    [Test]
+    public async Task SearchResultsAndImportsMatchFormsAndActOnSelections()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        await using var host = new SessionManager(runtime!, Path.Combine(directory, $"search-{Guid.NewGuid():N}"));
+        var session = await host.OpenAsync(path);
+        var programId = session.Programs.Single().Id;
+
+        var strings = await host.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Strings, Strings: new()));
+        Assert.That(strings.Total, Is.GreaterThan(0));
+        Assert.That(strings.View, Is.EqualTo(SearchView.Strings));
+        Assert.That(strings.Items.All(hit => hit.Length >= 5 && hit.Preview.Length == hit.Length && hit.Program == "main.exe"), Is.True);
+        Assert.That(strings.Items.All(hit => hit.Kind is "code" or "data" or "unknown" && hit.Type is not null), Is.True);
+        var asData = await host.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Strings, Strings: new(), View: SearchView.Data));
+        Assert.That(asData.View, Is.EqualTo(SearchView.Data));
+        Assert.That(asData.Items[0].Preview, Is.EqualTo(string.Join("", Encoding.ASCII.GetBytes(strings.Items[0].Preview).Take(16).Select(b => $"{b:X2} "))));
+        var segments = await host.GetMemoryMapAsync(new(session.Id, programId));
+        var check = await host.CheckSearchAreaAsync(new(session.Id, programId, ".text, .rdata"));
+        Assert.That(check, Is.EqualTo(new SearchAreaCheck(true, ".text, .rdata", null)), "Segment lists separated by commas are parsed.");
+        Assert.That((await host.CheckSearchAreaAsync(new(session.Id, programId, "[00401000-"))).Valid, Is.False);
+        var rdata = segments.Single(segment => segment.Name == ".rdata");
+        var limited = await host.SearchMemoryAsync(new(session.Id, programId, "", Count: 200, Mode: SearchMode.Strings, Strings: new(Areas: ".rdata")));
+        Assert.That(limited.Total, Is.InRange(1, strings.Total));
+        Assert.That(limited.Items.All(hit => string.CompareOrdinal(hit.Address, rdata.Address) >= 0), Is.True);
+        var badArea = Assert.ThrowsAsync<RequestException>(() => host.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Strings,
+            Strings: new(Areas: "[1-"))));
+        Assert.That(badArea!.Code, Is.EqualTo("InvalidSearchArea"));
+        var wide = await host.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Strings,
+            Strings: new(StringCharacters.Utf16LittleEndian, MinimumLength: 3)));
+        Assert.That(wide.Items.All(hit => hit.Length % 2 == 0), Is.True);
+
+        var selected = strings.Items.Take(2).Select(hit => hit.Address).ToArray();
+        session = await host.MarkStringsAsync(new(session.Id, programId, selected, new(), session.Revision));
+        var marked = await host.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Strings, Strings: new()));
+        Assert.That(marked.Items.Take(2).All(hit => hit.Kind == "data" && hit.Type != strings.Items[0].Type), Is.True,
+            "Mark strings types the selected hits, as Forms does.");
+        var data = segments.Single(segment => segment.Name == ".data");
+        var dataAddresses = new[] { data.Address, (await host.ReadMemoryAsync(new(session.Id, programId, data.Address, 16, Offset: 8))).Address };
+        session = await host.MarkTypesAsync(new(session.Id, programId, dataAddresses, "i32", session.Revision));
+        var typed = await host.ReadMemoryAsync(new(session.Id, programId, data.Address, 16));
+        Assert.That(typed.Rows![0].Kinds![0] == 'd' && typed.Rows[0].Kinds![8] == 'd', Is.True);
+        var revision = session.Revision;
+
+        Assert.That((await WaitAsync(host, host.StartScan(session.Id))).State, Is.EqualTo(JobState.Completed));
+        session = host.GetSession(session.Id);
+        Assert.That(host.GetProcedures(new(session.Id)).Items.Any(), Is.True);
+        Assert.That((await host.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Strings, Strings: new()))).Items
+            .Take(2).All(hit => hit.Kind == "data"), Is.True, "Marked strings are replayed after scanning.");
+        var procedures = await host.SearchMemoryAsync(new(session.Id, programId, "", Count: 200, Mode: SearchMode.Procedures));
+        Assert.That(procedures.Total, Is.EqualTo(host.GetProcedures(new(session.Id)).Total));
+        Assert.That(procedures.Items.All(hit => hit.ProcedureId is not null && hit.Type == "procedure"), Is.True);
+        var unchanged = await host.MarkProceduresAsync(new(session.Id, programId, procedures.Items.Take(2).Select(hit => hit.Address).ToArray(),
+            null, session.Revision));
+        Assert.That(unchanged.Revision, Is.EqualTo(session.Revision), "Existing procedures are not marked again.");
+        var unscanned = await host.SearchMemoryAsync(new(session.Id, programId, "", Mode: SearchMode.Unscanned));
+        Assert.That(unscanned.View, Is.EqualTo(SearchView.Code));
+
+        var callees = procedures.Items.Take(5).Select(hit => hit.Address).ToArray();
+        var single = await host.FindReferencesAsync(new(session.Id, programId, callees[1]));
+        var several = await host.FindReferencesAsync(new(session.Id, programId, callees[0], Addresses: callees));
+        Assert.That(several.Total, Is.GreaterThanOrEqualTo(single.Total));
+        Assert.That(several.View, Is.EqualTo(SearchView.Code));
+
+        var byModule = await host.GetImportsAsync(new(session.Id, programId, SortBy: ImportSort.Module));
+        var byModuleDescending = await host.GetImportsAsync(new(session.Id, programId, SortBy: ImportSort.Module, Descending: true));
+        Assert.That(byModule.Items.Select(item => item.Module), Is.EqualTo(byModule.Items.Select(item => item.Module).Order(StringComparer.CurrentCulture)));
+        Assert.That(byModuleDescending.Items.Select(item => item.Module), Is.EqualTo(byModule.Items.Select(item => item.Module).Reverse()));
+        var byAddress = await host.GetImportsAsync(new(session.Id, programId));
+        Assert.That(byAddress.Items.Select(item => item.Address), Is.Ordered.Using((IComparer<string>) StringComparer.Ordinal));
+        Assert.That(byAddress.Items.Where(item => item.Module == "driver.dll").Select(item => item.Name),
+            Has.All.Match("^[0-9]+( \\(.+\\))?$"), "Ordinal imports show the ordinal and any resolved name, as in Forms.");
+        Assert.That(revision, Is.GreaterThan(0));
+    }
+
+    [Test]
+    public async Task ResourcesAreDecodedForPreviewByTheEngine()
+    {
+        static Reko.Core.Loading.ResourcePreview Decode(string type, byte[] bytes, string name = "1-en") =>
+            Reko.Core.Loading.ResourceDecoder.Decode(new Reko.Core.ProgramResourceInstance { Type = type, Name = name, Bytes = bytes });
+        byte[] Utf16(string text) => Encoding.Unicode.GetBytes(text);
+
+        var table = new List<byte>();
+        for (var i = 0; i < 16; ++i)
+        {
+            var text = i == 2 ? "Hello" : "";
+            table.AddRange(BitConverter.GetBytes((ushort) text.Length));
+            table.AddRange(Utf16(text));
+        }
+        var strings = Decode("STRING", table.ToArray(), "7-en-US");
+        Assert.That(strings.Kind, Is.EqualTo(Reko.Core.Loading.ResourcePreviewKind.Table));
+        Assert.That(strings.Entries!.Single(), Is.EqualTo(new Reko.Core.Loading.ResourcePreviewEntry("98", "Hello")), "Block 7 holds IDs 96 to 111.");
+
+        var dib = new byte[40 + 16 * 32 * 4];
+        BitConverter.GetBytes(40).CopyTo(dib, 0);
+        BitConverter.GetBytes(16).CopyTo(dib, 4);
+        BitConverter.GetBytes(32).CopyTo(dib, 8);
+        BitConverter.GetBytes((ushort) 1).CopyTo(dib, 12);
+        BitConverter.GetBytes((ushort) 32).CopyTo(dib, 14);
+        var icon = Decode("ICON", dib);
+        Assert.That(icon.Kind, Is.EqualTo(Reko.Core.Loading.ResourcePreviewKind.Image));
+        Assert.That(icon.ImageFormat, Is.EqualTo(".ico"));
+        Assert.That(icon.Image![..6], Is.EqualTo(new byte[] { 0, 0, 1, 0, 1, 0 }));
+        Assert.That(icon.Description, Is.EqualTo("Icon 16x16, 32 bpp"));
+
+        var menu = new List<byte> { 0, 0, 0, 0 };
+        menu.AddRange(BitConverter.GetBytes((ushort) (0x10 | 0x80)));
+        menu.AddRange(Utf16("&File\0"));
+        menu.AddRange(BitConverter.GetBytes((ushort) 0x80));
+        menu.AddRange(BitConverter.GetBytes((ushort) 100));
+        menu.AddRange(Utf16("E&xit\0"));
+        Assert.That(Decode("MENU", menu.ToArray()).Text, Is.EqualTo("MENU\n  POPUP \"&File\"\n    MENUITEM \"E&xit\", 100\n"));
+
+        var manifest = Decode("MANIFEST", Encoding.UTF8.GetBytes("<assembly/>"));
+        Assert.That(manifest.Kind == Reko.Core.Loading.ResourcePreviewKind.Text && manifest.Text == "<assembly/>", Is.True);
+        Assert.That(Decode("RCDATA", [1, 2, 3]).Kind, Is.EqualTo(Reko.Core.Loading.ResourcePreviewKind.Binary));
+        Assert.That(Decode("DIALOG", [1, 2]).Kind, Is.EqualTo(Reko.Core.Loading.ResourcePreviewKind.Binary), "Truncated resources are reported, not thrown.");
+
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var session = await client.OpenBinaryAsync(Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe"));
+        var program = session.Programs.Single();
+        var resources = await client.GetResourcesAsync(new(session.Id, program.Id));
+        Assert.That(resources.Items, Is.Not.Empty);
+        foreach (var resource in resources.Items)
+        {
+            var preview = await client.PreviewResourceAsync(new(session.Id, program.Id, resource.Id, ExpectedRevision: session.Revision));
+            Assert.That(preview.Kind, Is.Not.EqualTo("Binary").Or.Property("Description").Not.Contains("could not"), $"{resource.Path}: {preview.Description}");
+            if (resource.Type == "MANIFEST")
+                Assert.That(preview.Text, Does.Contain("assembly"));
+        }
+    }
+
+    [Test]
     public async Task MemoryViewCommandsRunInTheHostAndReplayAfterRestart()
     {
         var store = Path.Combine(directory, $"memory-{Guid.NewGuid():N}");
@@ -1795,6 +2135,231 @@ public sealed class HostWorkflowTests
         Assert.That(restored.GetProcedures(new(session.Id)).Items.Select(item => item.Address), Does.Contain("000000000040007D"));
         Assert.That((await restored.GetDisassemblyAsync(new(session.Id, programId, "000000000040007D", 1))).Items.Single().Label, Is.Not.Null,
             "The marked procedure must be rescanned after restart.");
+    }
+
+    [AvaloniaTest]
+    public async Task CodeViewAndFormsAnalysisActionsWorkInTheGui()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        var dialogs = new ScriptedDialogs();
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path), dialogs: dialogs);
+        var window = new MainWindow { DataContext = model };
+        window.Show();
+        try
+        {
+            await model.ConnectAsync();
+            await model.OpenCommand.ExecuteAsync(null);
+            Assert.That(model.NextPhaseText, Is.EqualTo("_Scan program"));
+            Assert.That(model.RestartCommand.CanExecute(null), Is.False);
+            await model.NextPhaseCommand.ExecuteAsync(null);
+            var session = model.SelectedSession!;
+            Assert.That(session.AnalysisStage, Is.EqualTo(AnalysisStage.Scanned), model.Status);
+            Assert.That(model.NextPhaseText, Is.EqualTo("Analyze _data flow"));
+            Assert.That(model.PhaseText, Is.EqualTo("Phase: Scanned"));
+
+            ProcedureInfo? caller = null;
+            CodeSpan? link = null;
+            foreach (var procedure in model.FilteredProcedures)
+            {
+                var lines = (await client.GetProcedureCodeAsync(new(session.Id, procedure.Id))).Code.Lines;
+                link = lines.SelectMany(line => line.Spans).FirstOrDefault(span => span.TargetKind == "procedure" && span.ProcedureId is { } id && id != procedure.Id);
+                if (link is not null) { caller = procedure; break; }
+            }
+            Assert.That(caller, Is.Not.Null, "The sample must contain a procedure calling another procedure.");
+            model.SelectedProcedure = caller;
+            await model.OpenProcedureCommand.ExecuteAsync(null);
+            var code = model.OpenDocuments.OfType<CodeDocument>().Single();
+            var programId = code.Program.Id;
+            var info = await client.GetCodeViewAsync(new(session.Id, programId));
+            Assert.That(code.Listing, Has.Count.EqualTo(info.ListingLines), "The listing is the whole image, as in Forms.");
+            Assert.That(code.Code, Has.Count.EqualTo(info.CodeLines), "The code pane holds every procedure, as in Forms.");
+            Assert.That(code.CodeHeader, Does.Contain("Intermediate code"));
+            Assert.That(code.SelectedListingLine!.Kind, Is.EqualTo("label"));
+            Assert.That(code.SelectedListingLine.Spans[0].ProcedureId, Is.EqualTo(caller!.Id));
+            Assert.That(code.ProcedureId, Is.EqualTo(caller.Id));
+            Assert.That(code.Code[code.CodeTop].ProcedureId, Is.EqualTo(caller.Id));
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.That(window.GetVisualDescendants().OfType<CodeViewControl>().Count(view => view.Lines?.Count > 0), Is.GreaterThanOrEqualTo(2),
+                "The listing and the code must both render.");
+            await Task.Delay(100);
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.That(code.ListingTop, Is.EqualTo(code.SelectedListing), "Rendering must keep the procedure at the top of the listing.");
+            Assert.That(code.Code[code.CodeTop].ProcedureId, Is.EqualTo(caller.Id));
+
+            async Task Until(Func<bool> condition, string message)
+            {
+                for (var i = 0; i < 200 && !condition(); ++i) await Task.Delay(20);
+                Assert.That(condition(), Is.True, message);
+            }
+            var allCode = new List<CodeLine>();
+            for (int? offset = 0; offset is { } next;)
+            {
+                var page = await client.GetCodeViewLinesAsync(new(session.Id, programId, CodePane.Code, next, 1000));
+                allCode.AddRange(page.Lines);
+                offset = page.NextOffset;
+            }
+            var otherLine = allCode.FindIndex(line => line.ProcedureId is { } id && id != caller.Id);
+            var listingTop = code.ListingTop;
+            code.CodeTop = otherLine;
+            await Until(() => code.ListingTop != listingTop, "Scrolling the code pane scrolls the listing.");
+            Assert.That(code.ProcedureId, Is.EqualTo(allCode[otherLine].ProcedureId));
+            var codeTop = code.CodeTop;
+            code.ListingTop = listingTop;
+            await Until(() => code.CodeTop != codeTop, "Scrolling the listing scrolls the code pane.");
+            Assert.That(code.ProcedureId, Is.EqualTo(caller.Id));
+            var listingView = window.GetVisualDescendants().OfType<CodeViewControl>().First(view => ReferenceEquals(view.Lines, code.Listing));
+            var scroller = listingView.FindAncestorOfType<ScrollViewer>()!;
+            codeTop = code.CodeTop;
+            scroller.Offset = new global::Avalonia.Vector(0, (code.ListingTop - 30) * 18.0);
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            await Until(() => code.ListingTop == listingTop - 30 && code.CodeTop != codeTop, "Scrolling the listing control synchronizes the code pane.");
+            code.ListingTop = listingTop;
+            await Until(() => code.CodeTop == codeTop, "Scrolling back restores the code position.");
+
+            await code.NavigateCommand!.ExecuteAsync(link);
+            Assert.That(code.ProcedureId, Is.EqualTo(link!.ProcedureId), "Following a call shows the callee, as in Forms.");
+            await code.BackCommand!.ExecuteAsync(null);
+            Assert.That(code.ProcedureId, Is.EqualTo(caller.Id));
+
+            code.SelectedListing = code.ListingTop;
+            dialogs.Prompts.Enqueue("int gui_caller(void)");
+            await code.EditDeclarationCommand!.ExecuteAsync(null);
+            Assert.That(dialogs.DeclarationChecks.Single(), Is.EqualTo(new DeclarationCheck(true, "Signature", "gui_caller", null)));
+            Assert.That(code.ProcedureName, Is.EqualTo("gui_caller"), model.Status);
+            Assert.That(code.Title, Is.EqualTo("gui_caller"));
+
+            code.SelectedListing = Enumerable.Range(code.ListingTop, 50).First(index => code.Listing[index].Kind == "code");
+            var commented = code.SelectedListingLine!.Address;
+            dialogs.Prompts.Enqueue("GUI comment");
+            await code.EditCommentCommand!.ExecuteAsync(null);
+            var listing = await client.GetListingAsync(new(session.Id, code.Program.Id, commented!, 5));
+            Assert.That(listing.Lines[0].Spans[0].Text, Is.EqualTo("; GUI comment"), model.Status);
+
+            await code.ViewGraphCommand!.ExecuteAsync(null);
+            Assert.That(code.ShowGraph && code.Graph!.Nodes.Count > 0, Is.True);
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var graph = window.GetVisualDescendants().OfType<FlowGraphControl>().Single();
+            Assert.That(graph.NodeBounds, Has.Count.EqualTo(code.Graph!.Nodes.Count));
+            code.SelectedNode = code.Graph.Nodes[0];
+            dialogs.Prompts.Enqueue("gui_block");
+            await code.EditLabelCommand!.ExecuteAsync(null);
+            Assert.That(code.Graph!.Nodes[0].Name, Is.EqualTo("gui_block"), model.Status);
+            await code.ViewCodeCommand!.ExecuteAsync(null);
+            Assert.That(code.ShowGraph, Is.False);
+            var callerCode = (await client.GetCodeViewLinesAsync(new(session.Id, programId, CodePane.Code, code.CodeTop, 200))).Lines;
+            Assert.That(callerCode.SelectMany(line => line.Spans).Any(span => span.Text == "gui_block"), Is.True);
+
+            await model.NextPhaseCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSession!.AnalysisStage, Is.EqualTo(AnalysisStage.Analyzed), model.Status);
+            Assert.That(code.Stage, Is.EqualTo(AnalysisStage.Analyzed));
+            Assert.That(model.NextPhaseText, Is.EqualTo("Reconstruct data _types"));
+
+            await model.RestartCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSession!.AnalysisStage, Is.EqualTo(AnalysisStage.Initial), model.Status);
+            Assert.That(model.OpenDocuments.OfType<CodeDocument>(), Is.Empty, "Restarting closes the documents, as in Forms.");
+            await model.DecompileCommand.ExecuteAsync(null);
+            Assert.That(model.SelectedSession!.AnalysisStage, Is.EqualTo(AnalysisStage.Completed), model.Status);
+            Assert.That(model.Procedures.Select(procedure => procedure.Name), Does.Contain("gui_caller"));
+            var output = model.OpenDocuments.First(document => document.Colorize);
+            Assert.That(output.Lines.SelectMany(line => line.Spans).Any(span => span.Style == "keyword"), Is.True);
+            var outputs = await client.ListOutputsAsync(model.SelectedSession!.Id);
+            Assert.That(outputs.Any(item => client.GetOutputAsync(model.SelectedSession!.Id, item.Id).Result.Text.Contains("GUI comment")), Is.True,
+                "Comments reach the decompiled code once the analysis is restarted.");
+            model.SelectedProcedure = model.Procedures.First(procedure => procedure.Name == "gui_caller");
+            await model.OpenProcedureCommand.ExecuteAsync(null);
+            Assert.That(model.OpenDocuments.OfType<CodeDocument>().Single().CodeHeader, Does.Contain("Decompiled code"));
+            await model.ShowUnscannedCommand.ExecuteAsync(null);
+            Assert.That(model.Status, Does.StartWith("Unscanned fragments:"));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task SearchResultsResourcesAndImportsWorkInTheGui()
+    {
+        var root = Path.GetFullPath("../../../../../../", TestContext.CurrentContext.TestDirectory);
+        var path = Path.Combine(root, "subjects/PE/x86/import-ordinals/main.exe");
+        var dialogs = new ScriptedDialogs();
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path), dialogs: dialogs);
+        var window = new MainWindow { DataContext = model };
+        window.Show();
+        try
+        {
+            await model.ConnectAsync();
+            await model.OpenCommand.ExecuteAsync(null);
+            dialogs.StringSearches.Enqueue(new(Areas: ".rdata"));
+            await model.FindStringsCommand.ExecuteAsync(null);
+            Assert.That(model.SearchTitle, Is.EqualTo("Strings"));
+            Assert.That(model.SearchHits, Is.Not.Empty, model.Status);
+            Assert.That(model.IsStringsView && model.MarkSearchStringsCommand.CanExecute(null) == false, Is.True,
+                "Marking needs a selection.");
+            model.SelectedSearchItems.Add(model.SearchHits[0]);
+            model.SelectedSearchItems.Add(model.SearchHits[1]);
+            Assert.That(model.MarkSearchStringsCommand.CanExecute(null) && !model.MarkSearchTypeCommand.CanExecute(null), Is.True);
+            await model.ViewSearchAsCommand.ExecuteAsync("Data");
+            Assert.That(model.IsDataView, Is.True);
+            Assert.That(model.SearchHits[0].Preview, Does.Match("^([0-9A-F]{2} )+$"));
+            await model.ViewSearchAsCommand.ExecuteAsync("Strings");
+            model.SelectedSearchItems.Add(model.SearchHits[0]);
+            model.SelectedSearchItems.Add(model.SearchHits[1]);
+            await model.MarkSearchStringsCommand.ExecuteAsync(null);
+            Assert.That(model.SearchHits.Take(2).All(hit => hit.Kind == "data"), Is.True, model.Status);
+            window.UpdateLayout();
+            global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var results = window.GetVisualDescendants().OfType<ListBox>().Single(list => ReferenceEquals(list.ItemsSource, model.SearchHits));
+            Assert.That(results.SelectionMode.HasFlag(SelectionMode.Multiple), Is.True);
+            results.SelectedItems!.Clear();
+            results.SelectedItems.Add(model.SearchHits[2]);
+            results.SelectedItems.Add(model.SearchHits[3]);
+            Assert.That(model.SelectedSearchItems, Is.EquivalentTo(new object[] { model.SearchHits[2], model.SearchHits[3] }),
+                "Selecting rows in the list selects them for the result commands.");
+            Assert.That(results.ContextMenu!.Items.OfType<MenuItem>().Select(item => item.Header),
+                Is.SupersetOf(new[] { "View as _code", "View as _strings", "View as _data", "Mark _procedure entry", "Mark _type...",
+                    "Mark selection as _strings", "Find _what points here" }));
+
+            model.SelectedSearchHit = model.SearchHits[0];
+            await model.OpenSearchResultCommand.ExecuteAsync(null);
+            Assert.That(model.OpenDocuments.OfType<MemoryDocument>().Single().Address, Is.EqualTo(model.SearchHits[0].Address),
+                "Address results navigate to the memory view, as in Forms.");
+
+            await model.ScanCommand.ExecuteAsync(null);
+            await model.FindAllProceduresCommand.ExecuteAsync(null);
+            Assert.That(model.SearchHits.All(hit => hit.ProcedureId is not null), Is.True, model.Status);
+            Assert.That(model.ViewSearchAsCommand.CanExecute("Code"), Is.False, "Procedure results have no renderings.");
+            model.SelectedSearchItems.Clear();
+            model.SelectedSearchHit = model.SearchHits[0];
+            await model.OpenSearchResultCommand.ExecuteAsync(null);
+            Assert.That(model.OpenDocuments.OfType<CodeDocument>().Single().OpenedProcedure!.Id, Is.EqualTo(model.SearchHits[0].ProcedureId));
+            await model.SearchWhatPointsHereCommand.ExecuteAsync(null);
+            Assert.That(model.SearchTitle, Does.StartWith("What points to"));
+            Assert.That(model.IsCodeView, Is.True);
+
+            await model.OpenImportsCommand.ExecuteAsync(null);
+            var imports = model.OpenDocuments.OfType<ImportsDocument>().Single();
+            await imports.SortCommand!.ExecuteAsync("Module");
+            var modules = imports.Imports.Select(item => item.Module).ToArray();
+            Assert.That(modules, Is.EqualTo(modules.Order(StringComparer.CurrentCulture).ToArray()));
+            await imports.SortCommand.ExecuteAsync("Module");
+            Assert.That(imports.Descending, Is.True);
+            Assert.That(imports.Imports.Select(item => item.Module), Is.EqualTo(modules.Reverse()));
+
+            await model.LoadResourcesCommand.ExecuteAsync(null);
+            model.SelectedResource = model.Resources.FirstOrDefault(item => item.Type == "MANIFEST") ?? model.Resources.First();
+            await model.OpenResourceCommand.ExecuteAsync(null);
+            var resource = model.OpenDocuments.OfType<ResourceDocument>().Single();
+            Assert.That(resource.Preview, Is.Not.Null);
+            if (resource.Resource.Type == "MANIFEST")
+                Assert.That(resource.IsText && resource.PreviewText!.Contains("assembly"), Is.True, resource.Description);
+            Assert.That(resource.Text, Does.StartWith("00000000  "));
+            var saved = Path.Combine(directory, $"resource-{Guid.NewGuid():N}.bin");
+            dialogs.Files.Enqueue(saved);
+            await resource.SaveCommand!.ExecuteAsync(null);
+            Assert.That(new FileInfo(saved).Length, Is.EqualTo(resource.Resource.Length), model.Status);
+        }
+        finally { window.Close(); }
     }
 
     [AvaloniaTest]

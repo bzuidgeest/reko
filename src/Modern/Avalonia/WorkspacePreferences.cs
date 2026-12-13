@@ -45,6 +45,14 @@ public sealed class WorkspacePreferences
         Save();
     }
 
+    // The Forms Find strings dialog's most recently used search areas ("FindStringsDialog/AreasMru").
+    public void RememberSearchArea(string areas)
+    {
+        var items = (Data.SearchAreas ?? []).Where(item => item != areas).Prepend(areas).Take(10).ToArray();
+        Data = Data with { SearchAreas = items };
+        Save();
+    }
+
     public void UpdateLayout(LayoutState layout)
     {
         Data = Data with { Layout = layout };
@@ -75,6 +83,7 @@ public sealed record PreferencesData
     public bool Maximized { get; init; }
     public IReadOnlyList<RecentInput> RecentInputs { get; init; } = [];
     public LayoutState? Layout { get; init; }
+    public IReadOnlyList<string>? SearchAreas { get; init; }
 }
 
 public sealed record LayoutState(int Version, DockNodeState Content, IReadOnlyList<FloatingWindowState> Windows,

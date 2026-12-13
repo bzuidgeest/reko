@@ -19,6 +19,8 @@ public interface IWorkspaceDialogs
     Task<string?> ChooseOpenFileAsync(string title);
     Task<string?> ChooseSaveFileAsync(string title, string extension, string suggestedName);
     Task<string?> PromptAsync(string title, string label, string initial);
+    Task<string?> EditDeclarationAsync(string hint, string? text, Func<string, Task<DeclarationCheck>> check);
+    Task<string?> EditCommentAsync(string hint, string? text);
     Task<ConfirmResult> ConfirmAsync(string title, string message);
     Task<ProgramPropertiesEdit?> EditProgramPropertiesAsync(ProgramProperties properties, bool editable);
     Task<IReadOnlyList<RegisterValue>?> EditRegisterValuesAsync(string procedure, RegisterValues values);
@@ -28,6 +30,8 @@ public interface IWorkspaceDialogs
     Task<string?> ChooseAsync(string title, string label, IReadOnlyList<(string Value, string Title)> items, string? selected);
     Task<bool?> AskFlagAsync(string title, string label, bool value);
     Task SetClipboardTextAsync(string text);
+    Task<StringSearchOptions?> FindStringsAsync(IReadOnlyList<string> recentAreas, IReadOnlyList<MemoryRegionInfo> segments,
+        Func<string, Task<SearchAreaCheck>> checkArea);
 }
 
 public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
@@ -55,6 +59,16 @@ public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
 
     public Task<string?> PromptAsync(string title, string label, string initial) =>
         new PromptDialog(title, label, initial).ShowDialog<string?>(owner);
+
+    public Task<string?> EditDeclarationAsync(string hint, string? text, Func<string, Task<DeclarationCheck>> check) =>
+        new DeclarationDialog(hint, text, check).ShowDialog<string?>(owner);
+
+    public Task<StringSearchOptions?> FindStringsAsync(IReadOnlyList<string> recentAreas, IReadOnlyList<MemoryRegionInfo> segments,
+        Func<string, Task<SearchAreaCheck>> checkArea) =>
+        new FindStringsDialog(recentAreas, segments, checkArea).ShowDialog<StringSearchOptions?>(owner);
+
+    public Task<string?> EditCommentAsync(string hint, string? text) =>
+        new CommentDialog(hint, text).ShowDialog<string?>(owner);
 
     public async Task<ConfirmResult> ConfirmAsync(string title, string message) =>
         await new ConfirmDialog(title, message).ShowDialog<ConfirmResult?>(owner) ?? ConfirmResult.Cancel;
@@ -213,6 +227,181 @@ internal sealed class PromptDialog : DialogBase
             Children = { new TextBlock { Text = label }, text, Buttons(ok, cancel) }
         };
         Opened += (_, _) => { text.Focus(); text.SelectAll(); };
+    }
+}
+
+// The Forms declaration form: the text turns red while it is neither a declaration nor a name.
+internal sealed class DeclarationDialog : DialogBase
+{
+    public DeclarationDialog(string hint, string? initial, Func<string, Task<DeclarationCheck>> check) : base("Edit declaration", 620, 190)
+    {
+        var text = new TextBox { Text = initial ?? "", Name = "DeclarationText", FontFamily = new global::Avalonia.Media.FontFamily("monospace") };
+        AutomationPropertiesHelper.SetName(text, hint);
+        var status = new TextBlock { Opacity = 0.8, Name = "DeclarationStatus" };
+        var ok = new Button { Content = "OK", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        var generation = 0;
+        text.TextChanged += async (_, _) =>
+        {
+            var current = ++generation;
+            var result = await check(text.Text ?? "");
+            if (current != generation) return;
+            text.Foreground = result.Valid ? null : global::Avalonia.Media.Brushes.Red;
+            status.Text = result.Valid ? $"{result.Kind}: {result.Name}" : result.Error;
+            ok.IsEnabled = result.Valid;
+        };
+        ok.Click += (_, _) => Close(text.Text ?? "");
+        cancel.Click += (_, _) => Close(null);
+        Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 10,
+            Children = { new TextBlock { Text = hint }, text, status, Buttons(ok, cancel) }
+        };
+        Opened += (_, _) => { text.Focus(); text.SelectAll(); };
+    }
+}
+
+// The Forms comment form: Shift+Enter inserts a line break, Enter accepts and Escape cancels.
+internal sealed class CommentDialog : DialogBase
+{
+    public CommentDialog(string hint, string? initial) : base("Edit comment", 560, 260)
+    {
+        var text = new TextBox { Text = initial ?? "", Name = "CommentText", AcceptsReturn = false, Height = 110,
+            TextWrapping = global::Avalonia.Media.TextWrapping.Wrap };
+        AutomationPropertiesHelper.SetName(text, hint);
+        text.KeyDown += (_, e) =>
+        {
+            if (e.Key == global::Avalonia.Input.Key.Enter && e.KeyModifiers.HasFlag(global::Avalonia.Input.KeyModifiers.Shift))
+            {
+                var caret = text.CaretIndex;
+                text.Text = (text.Text ?? "").Insert(caret, Environment.NewLine);
+                text.CaretIndex = caret + Environment.NewLine.Length;
+                e.Handled = true;
+            }
+        };
+        var ok = new Button { Content = "OK", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        ok.Click += (_, _) => Close(text.Text ?? "");
+        cancel.Click += (_, _) => Close(null);
+        Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 10,
+            Children = { new TextBlock { Text = hint + "  (Shift+Enter for a new line; empty removes the comment)" }, text, Buttons(ok, cancel) }
+        };
+        Opened += (_, _) => { text.Focus(); text.SelectAll(); };
+    }
+}
+
+// The Forms Find strings dialog: character size, string layout, minimum length and a most-recently-used search area list.
+internal sealed class FindStringsDialog : DialogBase
+{
+    public const string EntireProgram = "Entire program";
+
+    public FindStringsDialog(IReadOnlyList<string> recentAreas, IReadOnlyList<MemoryRegionInfo> segments,
+        Func<string, Task<SearchAreaCheck>> checkArea) : base("Find strings", 520, 330)
+    {
+        var characters = new ComboBox { ItemsSource = new[] { "8 bits (e.g. UTF-8)", "16 bits little endian (e.g. UTF-16LE)",
+            "16 bits big endian (e.g. UTF-16BE)" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationPropertiesHelper.SetName(characters, "Character size");
+        var layout = new ComboBox { ItemsSource = new[] { "C-style (NUL-delimited)", "8-bit size prefix", "16-bit size prefix",
+            "32-bit size prefix" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationPropertiesHelper.SetName(layout, "String kind");
+        var length = new NumericUpDown { Minimum = 1, Maximum = 4096, Value = 5, Increment = 1, FormatString = "0" };
+        AutomationPropertiesHelper.SetName(length, "Minimum string length");
+        var areaItems = new List<string> { EntireProgram };
+        areaItems.AddRange(recentAreas.Where(area => !string.IsNullOrWhiteSpace(area)));
+        var areas = new ComboBox { ItemsSource = areaItems.ToArray(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationPropertiesHelper.SetName(areas, "Search areas");
+        var choose = new Button { Content = "..." };
+        AutomationPropertiesHelper.SetName(choose, "Choose search areas");
+        choose.Click += async (_, _) =>
+        {
+            var chosen = await new SearchAreaDialog(segments, checkArea).ShowDialog<string?>(this);
+            if (string.IsNullOrWhiteSpace(chosen)) return;
+            areaItems.Remove(chosen);
+            areaItems.Insert(1, chosen);
+            areas.ItemsSource = areaItems.ToArray();
+            areas.SelectedIndex = 1;
+        };
+        var ok = new Button { Content = "OK", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        ok.Click += (_, _) => Close(new StringSearchOptions((StringCharacters) characters.SelectedIndex, (StringLayoutKind) layout.SelectedIndex,
+            (int) (length.Value ?? 5), areas.SelectedIndex <= 0 ? null : areas.SelectedItem as string));
+        cancel.Click += (_, _) => Close(null);
+        var areaRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        areaRow.Children.Add(areas);
+        Grid.SetColumn(choose, 1);
+        areaRow.Children.Add(choose);
+        Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 6,
+            Children =
+            {
+                new TextBlock { Text = "Character size" }, characters, new TextBlock { Text = "String kind" }, layout,
+                new TextBlock { Text = "Minimum length" }, length, new TextBlock { Text = "Search areas" }, areaRow, Buttons(ok, cancel)
+            }
+        };
+    }
+}
+
+// The Forms search area dialog: checking segments replaces the free-form text, which accepts segment names and
+// [begin-end] or [begin-end) ranges and is validated by the host.
+internal sealed class SearchAreaDialog : DialogBase
+{
+    public SearchAreaDialog(IReadOnlyList<MemoryRegionInfo> segments, Func<string, Task<SearchAreaCheck>> checkArea) : base("Search areas", 560, 440)
+    {
+        var boxes = segments.Select(segment => new CheckBox { Content = $"{segment.Name}   {segment.Address}   {segment.Access}", Tag = segment }).ToArray();
+        var list = new StackPanel { Spacing = 2 };
+        foreach (var box in boxes) list.Children.Add(box);
+        var text = new TextBox { PlaceholderText = "e.g. .text, [00401000-00401FFF]", Name = "SearchAreaText" };
+        AutomationPropertiesHelper.SetName(text, "Free-form search areas");
+        var error = new TextBlock { Foreground = global::Avalonia.Media.Brushes.OrangeRed, Name = "SearchAreaError" };
+        var ok = new Button { Content = "OK", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        string? formatted = null;
+        var generation = 0;
+        var updating = false;
+        var clearing = false;
+        async Task Check()
+        {
+            var current = ++generation;
+            var result = await checkArea(text.Text ?? "");
+            if (current != generation) return;
+            formatted = result.Valid ? result.Formatted : null;
+            error.Text = result.Error ?? "";
+            ok.IsEnabled = result.Valid && !string.IsNullOrEmpty(result.Formatted);
+        }
+        foreach (var box in boxes)
+            box.IsCheckedChanged += async (_, _) =>
+            {
+                if (clearing) return;
+                updating = true;
+                text.Text = string.Join(", ", boxes.Where(item => item.IsChecked == true).Select(item => ((MemoryRegionInfo) item.Tag!).Name));
+                updating = false;
+                await Check();
+            };
+        text.TextChanged += async (_, _) =>
+        {
+            if (!updating)
+            {
+                clearing = true;
+                foreach (var box in boxes) box.IsChecked = false;
+                clearing = false;
+            }
+            await Check();
+        };
+        ok.IsEnabled = false;
+        ok.Click += (_, _) => Close(formatted);
+        cancel.Click += (_, _) => Close(null);
+        Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = "Segments" }, new ScrollViewer { Content = list, Height = 220 },
+                new TextBlock { Text = "Or enter segment names and address ranges" }, text, error, Buttons(ok, cancel)
+            }
+        };
     }
 }
 

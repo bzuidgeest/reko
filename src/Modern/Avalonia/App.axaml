@@ -163,32 +163,65 @@
       </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:SearchTool}" x:DataType="vm:SearchTool">
-      <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8">
-        <TextBox Text="{Binding Workspace.SearchQuery}" PlaceholderText="UTF-8 text or hex: bytes"
-                 AutomationProperties.Name="Memory search query" />
-        <Button Grid.Row="1" Content="Search mapped memory"
-                Command="{Binding Workspace.SearchMemoryCommand}" Margin="0,8" />
-        <ListBox Grid.Row="2" ItemsSource="{Binding Workspace.SearchHits}"
-                 SelectedItem="{Binding Workspace.SelectedSearchHit}" AutomationProperties.Name="Memory search results"
-                 DoubleTapped="OpenItemDoubleTapped">
+      <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="8">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBox Text="{Binding Workspace.SearchQuery}" PlaceholderText="UTF-8 text or hex: bytes"
+                   AutomationProperties.Name="Memory search query">
+            <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding Workspace.SearchMemoryCommand}" /></TextBox.KeyBindings>
+          </TextBox>
+          <Button Grid.Column="1" Classes="compact" Content="Search" Command="{Binding Workspace.SearchMemoryCommand}" Margin="6,0,0,0" />
+        </Grid>
+        <WrapPanel Grid.Row="1" Margin="0,6">
+          <Button Classes="compact" Content="Find strings..." Command="{Binding Workspace.FindStringsCommand}" Margin="0,0,4,4" />
+          <Button Classes="compact" Content="All procedures" Command="{Binding Workspace.FindAllProceduresCommand}" Margin="0,0,4,4" />
+          <Button Classes="compact" Content="Unscanned fragments" Command="{Binding Workspace.ShowUnscannedCommand}" Margin="0,0,12,4" />
+          <TextBlock Text="{Binding Workspace.SearchTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </WrapPanel>
+        <Grid Grid.Row="2" ColumnDefinitions="110,130,140,*" Margin="6,2">
+          <TextBlock Text="Program" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="1" Text="Address" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="2" Text="Type" FontWeight="SemiBold" />
+          <TextBlock Grid.Column="3" Text="Details" FontWeight="SemiBold" />
+        </Grid>
+        <ListBox Grid.Row="3" ItemsSource="{Binding Workspace.SearchHits}" SelectionMode="Multiple,Toggle"
+                 SelectedItem="{Binding Workspace.SelectedSearchHit}" SelectedItems="{Binding Workspace.SelectedSearchItems}"
+                 AutomationProperties.Name="{Binding Workspace.SearchTitle}" DoubleTapped="OpenItemDoubleTapped">
           <ListBox.KeyBindings>
             <KeyBinding Gesture="Enter" Command="{Binding Workspace.OpenSearchResultCommand}" />
           </ListBox.KeyBindings>
+          <ListBox.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="View as _code" Command="{Binding Workspace.ViewSearchAsCommand}" CommandParameter="Code"
+                        ToggleType="CheckBox" IsChecked="{Binding Workspace.IsCodeView, Mode=OneWay}" />
+              <MenuItem Header="View as _strings" Command="{Binding Workspace.ViewSearchAsCommand}" CommandParameter="Strings"
+                        ToggleType="CheckBox" IsChecked="{Binding Workspace.IsStringsView, Mode=OneWay}" />
+              <MenuItem Header="View as _data" Command="{Binding Workspace.ViewSearchAsCommand}" CommandParameter="Data"
+                        ToggleType="CheckBox" IsChecked="{Binding Workspace.IsDataView, Mode=OneWay}" />
+              <Separator />
+              <MenuItem Header="Mark _procedure entry" Command="{Binding Workspace.MarkSearchProceduresCommand}" />
+              <MenuItem Header="Mark _type..." Command="{Binding Workspace.MarkSearchTypeCommand}" />
+              <MenuItem Header="Mark selection as _strings" Command="{Binding Workspace.MarkSearchStringsCommand}" />
+              <Separator />
+              <MenuItem Header="Find _what points here" Command="{Binding Workspace.SearchWhatPointsHereCommand}" />
+            </ContextMenu>
+          </ListBox.ContextMenu>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="protocol:SearchHit">
-              <StackPanel Margin="2,4">
-                <TextBlock Text="{Binding Address}" FontFamily="monospace" />
-                <TextBlock Text="{Binding Preview}" FontFamily="monospace" Opacity="0.6" />
-              </StackPanel>
+              <Grid ColumnDefinitions="110,130,140,*" Background="{Binding Kind, Converter={x:Static vm:SearchBrushes.KindConverter}}">
+                <TextBlock Text="{Binding Program}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="1" Text="{Binding Address}" FontFamily="monospace" />
+                <TextBlock Grid.Column="2" Text="{Binding Type}" FontFamily="monospace" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="3" Text="{Binding Preview}" FontFamily="monospace" TextTrimming="CharacterEllipsis" />
+              </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" Margin="0,8">
-          <Button Content="Open disassembly" Command="{Binding Workspace.OpenSearchResultCommand}" />
-          <Button Content="Previous (Shift+F8)" Command="{Binding Workspace.PreviousSearchResultCommand}" />
-          <Button Content="Next (F8)" Command="{Binding Workspace.NextSearchResultCommand}" />
+        <WrapPanel Grid.Row="4" Margin="0,8">
+          <Button Content="Go to result" Command="{Binding Workspace.OpenSearchResultCommand}" Margin="0,0,6,0" />
+          <Button Content="Previous (Shift+F8)" Command="{Binding Workspace.PreviousSearchResultCommand}" Margin="0,0,6,0" />
+          <Button Content="Next (F8)" Command="{Binding Workspace.NextSearchResultCommand}" Margin="0,0,6,0" />
           <Button Content="More results" Command="{Binding Workspace.MoreSearchResultsCommand}" />
-        </StackPanel>
+        </WrapPanel>
       </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:CallGraphTool}" x:DataType="vm:CallGraphTool">
@@ -236,7 +269,7 @@
           </ListBox.ItemTemplate>
         </ListBox>
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6">
-          <Button Content="View resource bytes" Command="{Binding Workspace.OpenResourceCommand}" />
+          <Button Content="View resource" Command="{Binding Workspace.OpenResourceCommand}" />
           <Button Content="More resources" Command="{Binding Workspace.MoreResourcesCommand}" />
         </StackPanel>
       </Grid>
@@ -393,12 +426,56 @@
         </Border>
       </Grid>
     </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:ResourceDocument}" x:DataType="vm:ResourceDocument">
+      <Grid RowDefinitions="Auto,*">
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="6">
+          <Button Classes="compact" Content="Save as..." Command="{Binding SaveCommand}" AutomationProperties.Name="Save resource to a file" />
+          <TextBlock Text="{Binding Description}" VerticalAlignment="Center" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTab}">
+          <TabItem Header="Preview">
+            <Panel>
+              <ScrollViewer IsVisible="{Binding IsImage}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <Image Source="{Binding Image}" Stretch="None" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                       RenderOptions.BitmapInterpolationMode="None" AutomationProperties.Name="Resource image" />
+              </ScrollViewer>
+              <TextBox Classes="code" IsVisible="{Binding IsText}" Text="{Binding PreviewText}" IsReadOnly="True" AcceptsReturn="True"
+                       TextWrapping="NoWrap" AutomationProperties.Name="Resource text"
+                       ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+              <ListBox IsVisible="{Binding IsTable}" ItemsSource="{Binding Entries}" AutomationProperties.Name="Resource entries">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="protocol:ResourceEntry">
+                    <Grid ColumnDefinitions="200,*">
+                      <TextBlock Text="{Binding Key}" FontFamily="monospace" TextTrimming="CharacterEllipsis" />
+                      <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock IsVisible="{Binding IsBinary}" Text="This resource has no preview; its bytes are on the Hex tab." Margin="12" Opacity="0.7" />
+            </Panel>
+          </TabItem>
+          <TabItem Header="Hex">
+            <Grid RowDefinitions="*,Auto">
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <vm:CodeViewControl Lines="{Binding Lines}" SelectedIndex="{Binding SelectedLine}" SelectionAnchor="{Binding SelectionAnchor}"
+                                    Margin="4" AutomationProperties.Name="Resource bytes" />
+              </ScrollViewer>
+              <Button Grid.Row="1" Content="Load next page" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" Margin="8" />
+            </Grid>
+          </TabItem>
+        </TabControl>
+      </Grid>
+    </DataTemplate>
     <DataTemplate DataType="{x:Type vm:ImportsDocument}" x:DataType="vm:ImportsDocument">
       <Grid RowDefinitions="Auto,*,Auto" Margin="6">
         <Grid ColumnDefinitions="180,180,*" Margin="8,4">
-          <TextBlock Text="Address" FontWeight="SemiBold" />
-          <TextBlock Grid.Column="1" Text="Module" FontWeight="SemiBold" />
-          <TextBlock Grid.Column="2" Text="Name" FontWeight="SemiBold" />
+          <Button Classes="compact" Content="Address" FontWeight="SemiBold" Command="{Binding SortCommand}" CommandParameter="Address"
+                  Background="Transparent" AutomationProperties.Name="Sort imports by address" />
+          <Button Grid.Column="1" Classes="compact" Content="Module" FontWeight="SemiBold" Command="{Binding SortCommand}" CommandParameter="Module"
+                  Background="Transparent" AutomationProperties.Name="Sort imports by module" />
+          <Button Grid.Column="2" Classes="compact" Content="Name" FontWeight="SemiBold" Command="{Binding SortCommand}" CommandParameter="Name"
+                  Background="Transparent" AutomationProperties.Name="Sort imports by name" />
         </Grid>
         <ListBox Grid.Row="1" ItemsSource="{Binding Imports}" SelectedItem="{Binding SelectedImport}" AutomationProperties.Name="Program imports"
                  DoubleTapped="OpenItemDoubleTapped">
@@ -416,6 +493,7 @@
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="0,6">
           <Button Content="View import address" Command="{Binding NavigateCommand}" />
           <Button Content="More imports" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" />
+          <TextBlock Text="{Binding SortIndicator}" VerticalAlignment="Center" Opacity="0.7" />
         </StackPanel>
       </Grid>
     </DataTemplate>
@@ -432,13 +510,76 @@
         </TextBox>
       </Grid>
     </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:CodeDocument}" x:DataType="vm:CodeDocument">
+      <Grid RowDefinitions="Auto,*">
+        <WrapPanel Margin="6" Orientation="Horizontal">
+          <Button Classes="compact" Content="Back" Command="{Binding BackCommand}" AutomationProperties.Name="Code navigation back" Margin="0,0,4,0" />
+          <Button Classes="compact" Content="Forward" Command="{Binding ForwardCommand}" AutomationProperties.Name="Code navigation forward" Margin="0,0,8,0" />
+          <TextBlock Text="Address" VerticalAlignment="Center" Margin="0,0,4,0" />
+          <TextBox Text="{Binding Address}" FontFamily="monospace" MinWidth="140" AutomationProperties.Name="Code view address">
+            <TextBox.KeyBindings><KeyBinding Gesture="Enter" Command="{Binding GoCommand}" /></TextBox.KeyBindings>
+          </TextBox>
+          <Button Classes="compact" Content="Go" Command="{Binding GoCommand}" Margin="4,0" />
+          <Button Classes="compact" Content="View code" Command="{Binding ViewCodeCommand}" Margin="0,0,4,0" />
+          <Button Classes="compact" Content="View control graph" Command="{Binding ViewGraphCommand}" Margin="0,0,4,0" />
+          <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding ShowGraph}" Margin="0,0,8,0">
+            <Button Classes="compact" Content="-" Command="{Binding ZoomOutCommand}" AutomationProperties.Name="Zoom graph out" />
+            <Button Classes="compact" Content="1:1" Command="{Binding ZoomResetCommand}" AutomationProperties.Name="Reset graph zoom" />
+            <Button Classes="compact" Content="+" Command="{Binding ZoomInCommand}" AutomationProperties.Name="Zoom graph in" />
+          </StackPanel>
+          <Button Classes="compact" Content="Text encoding..." Command="{Binding TextEncodingCommand}" />
+        </WrapPanel>
+        <Grid Grid.Row="1" ColumnDefinitions="*,5,*">
+          <Grid.Resources>
+            <ContextMenu x:Key="CodeMenu" x:DataType="vm:CodeDocument">
+              <MenuItem Header="Open in new tab" Command="{Binding OpenInNewTabCommand}" />
+              <MenuItem Header="Edit declaration..." Command="{Binding EditDeclarationCommand}" />
+              <MenuItem Header="Edit comment..." Command="{Binding EditCommentCommand}" />
+              <MenuItem Header="Edit label..." Command="{Binding EditLabelCommand}" />
+              <Separator />
+              <MenuItem Header="View code" Command="{Binding ViewCodeCommand}" />
+              <MenuItem Header="View control graph" Command="{Binding ViewGraphCommand}" />
+              <Separator />
+              <MenuItem Header="Copy" Command="{Binding CopyCommand}" InputGesture="Ctrl+C" />
+              <MenuItem Header="Text encoding..." Command="{Binding TextEncodingCommand}" />
+            </ContextMenu>
+          </Grid.Resources>
+          <Grid RowDefinitions="Auto,*">
+            <TextBlock Classes="paneHeader" Text="Listing  |  Mixed code and data of the whole image" />
+            <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <vm:CodeViewControl Lines="{Binding Listing}" SelectedIndex="{Binding SelectedListing}" SelectionAnchor="{Binding ListingAnchor}"
+                                  TopLine="{Binding ListingTop}"
+                                  MirroredAddress="{Binding MirroredAddress}" NavigateCommand="{Binding NavigateCommand}"
+                                  ActivateCommand="{Binding ActivateListingCommand}" ContextMenu="{StaticResource CodeMenu}" Margin="4"
+                                  AutomationProperties.Name="Mixed code and data listing" />
+            </ScrollViewer>
+          </Grid>
+          <GridSplitter Grid.Column="1" ResizeDirection="Columns" VerticalAlignment="Stretch" />
+          <Grid Grid.Column="2" RowDefinitions="Auto,*">
+            <TextBlock Classes="paneHeader" Text="{Binding CodeHeader}" />
+            <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsVisible="{Binding ShowCode}">
+              <vm:CodeViewControl Lines="{Binding Code}" SelectedIndex="{Binding SelectedCode}" SelectionAnchor="{Binding CodeAnchor}"
+                                  TopLine="{Binding CodeTop}"
+                                  MirroredAddress="{Binding MirroredAddress}" NavigateCommand="{Binding NavigateCommand}"
+                                  ActivateCommand="{Binding ActivateCodeCommand}" ContextMenu="{StaticResource CodeMenu}" Margin="4"
+                                  AutomationProperties.Name="Procedure code" />
+            </ScrollViewer>
+            <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsVisible="{Binding ShowGraph}">
+              <vm:FlowGraphControl Graph="{Binding Graph}" SelectedNode="{Binding SelectedNode}" Zoom="{Binding Zoom}"
+                                   OpenCommand="{Binding NodeCommand}" ContextMenu="{StaticResource CodeMenu}"
+                                   AutomationProperties.Name="Control flow graph; arrows follow edges, Enter shows the block in the listing" />
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+      </Grid>
+    </DataTemplate>
     <DataTemplate DataType="{x:Type vm:SourceDocument}" x:DataType="vm:SourceDocument">
       <Grid RowDefinitions="*,Auto">
-      <TextBox Classes="code" Text="{Binding Text}" IsReadOnly="True"
-               AcceptsReturn="True" TextWrapping="NoWrap"
-               ScrollViewer.HorizontalScrollBarVisibility="Auto"
-               ScrollViewer.VerticalScrollBarVisibility="Auto" />
-      <Button Grid.Row="1" Content="Load next page" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" Margin="8" />
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+          <vm:CodeViewControl Lines="{Binding Lines}" SelectedIndex="{Binding SelectedLine}" SelectionAnchor="{Binding SelectionAnchor}"
+                              Margin="4" AutomationProperties.Name="{Binding Title}" />
+        </ScrollViewer>
+        <Button Grid.Row="1" Content="Load next page" Command="{Binding LoadMoreCommand}" IsVisible="{Binding HasMore}" Margin="8" />
       </Grid>
     </DataTemplate>
   </Application.DataTemplates>

@@ -123,6 +123,35 @@ namespace Reko.Scanning
     }
 
     /// <summary>
+    /// The character encodings of a string search, as offered by the Find
+    /// strings dialog.
+    /// </summary>
+    public enum StringCharacterType
+    {
+        /// <summary>8-bit characters, e.g. ASCII or UTF-8.</summary>
+        Ascii,
+        /// <summary>16-bit little-endian characters, e.g. UTF-16LE.</summary>
+        Utf16LittleEndian,
+        /// <summary>16-bit big-endian characters, e.g. UTF-16BE.</summary>
+        Utf16BigEndian,
+    }
+
+    /// <summary>
+    /// The string layouts of a string search, as offered by the Find strings dialog.
+    /// </summary>
+    public enum StringLayout
+    {
+        /// <summary>C-style, NUL-delimited strings.</summary>
+        NullTerminated,
+        /// <summary>Strings with an 8-bit size prefix.</summary>
+        BytePrefixed,
+        /// <summary>Strings with a 16-bit size prefix.</summary>
+        UInt16Prefixed,
+        /// <summary>Strings with a 32-bit size prefix.</summary>
+        UInt32Prefixed,
+    }
+
+    /// <summary>
     /// Criteria used to find strings.
     /// </summary>
     /// <param name="StringType">String type.</param>
@@ -137,4 +166,57 @@ namespace Reko.Scanning
         int MinimumLength,
         List<SearchArea>? Areas, // Optional search areas; null means search entire program image.
         Func<ByteMemoryArea, Address, long, EndianImageReader> CreateReader);
+
+    /// <summary>
+    /// Builds <see cref="StringFinderCriteria"/> from the choices of the Find strings dialog.
+    /// </summary>
+    public static class StringFinderCriteriaFactory
+    {
+        /// <summary>
+        /// Creates the criteria for strings of <paramref name="characterType"/> characters laid out
+        /// as <paramref name="layout"/>, at least <paramref name="minimumLength"/> characters long,
+        /// in <paramref name="areas"/> or, if null or empty, the entire program image.
+        /// </summary>
+        public static StringFinderCriteria Create(
+            StringCharacterType characterType,
+            StringLayout layout,
+            int minimumLength,
+            List<SearchArea>? areas)
+        {
+            Encoding encoding;
+            PrimitiveType charType;
+            Func<ByteMemoryArea, Address, long, EndianImageReader> rdrCreator;
+            switch (characterType)
+            {
+            default:
+                encoding = Encoding.ASCII;
+                charType = PrimitiveType.Char;
+                rdrCreator = (m, a, b) => new LeImageReader(m, a, b);
+                break;
+            case StringCharacterType.Utf16LittleEndian:
+                encoding = Encoding.GetEncoding("utf-16LE");
+                charType = PrimitiveType.WChar;
+                rdrCreator = (m, a, b) => new LeImageReader(m, a, b);
+                break;
+            case StringCharacterType.Utf16BigEndian:
+                encoding = Encoding.GetEncoding("utf-16BE");
+                charType = PrimitiveType.WChar;
+                rdrCreator = (m, a, b) => new BeImageReader(m, a, b);
+                break;
+            }
+            var stringType = layout switch
+            {
+                StringLayout.BytePrefixed => StringType.LengthPrefixedStringType(charType, PrimitiveType.Byte),
+                StringLayout.UInt16Prefixed => StringType.LengthPrefixedStringType(charType, PrimitiveType.UInt16),
+                StringLayout.UInt32Prefixed => StringType.LengthPrefixedStringType(charType, PrimitiveType.UInt32),
+                _ => StringType.NullTerminated(charType),
+            };
+            return new StringFinderCriteria(
+                StringType: stringType,
+                Encoding: encoding,
+                MinimumLength: minimumLength,
+                Areas: areas is { Count: > 0 } ? areas : null,
+                CreateReader: rdrCreator);
+        }
+    }
 }

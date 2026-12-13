@@ -142,6 +142,48 @@ public sealed class HostClient
         CallAsync<JobInfo>("jobs.start", new SessionRequest(sessionId), token);
     public Task<JobInfo> ScanAsync(Guid sessionId, CancellationToken token = default) =>
         CallAsync<JobInfo>("jobs.scan", new SessionRequest(sessionId), token);
+    public Task<JobInfo> NextPhaseAsync(Guid sessionId, CancellationToken token = default) =>
+        CallAsync<JobInfo>("jobs.next", new SessionRequest(sessionId), token);
+    public Task<SessionInfo> RestartAsync(RevisionRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.restart", request, token);
+    public Task<ProcedureCode> GetProcedureCodeAsync(CodeRequest request, CancellationToken token = default) =>
+        CallAsync<ProcedureCode>("code.procedure", request, token);
+    public Task<CodeText> GetGlobalsCodeAsync(GlobalsCodeRequest request, CancellationToken token = default) =>
+        CallAsync<CodeText>("code.globals", request, token);
+    public Task<ListingPage> GetListingAsync(ListingRequest request, CancellationToken token = default) =>
+        CallAsync<ListingPage>("code.listing", request, token);
+    public Task<FlowGraph> GetFlowGraphAsync(CodeRequest request, CancellationToken token = default) =>
+        CallAsync<FlowGraph>("code.graph", request, token);
+    public Task<DeclarationInfo> GetDeclarationAsync(AddressRequest request, CancellationToken token = default) =>
+        CallAsync<DeclarationInfo>("code.declaration", request, token);
+    public Task<DeclarationCheck> CheckDeclarationAsync(DeclarationRequest request, CancellationToken token = default) =>
+        CallAsync<DeclarationCheck>("code.checkDeclaration", request, token);
+    public Task<SessionInfo> SetDeclarationAsync(SetDeclarationRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("code.setDeclaration", request, token);
+    public Task<CommentInfo> GetCommentAsync(AddressRequest request, CancellationToken token = default) =>
+        CallAsync<CommentInfo>("code.comment", request, token);
+    public Task<SessionInfo> SetCommentAsync(SetCommentRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("code.setComment", request, token);
+    public Task<SessionInfo> SetBlockLabelAsync(SetBlockLabelRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("code.setLabel", request, token);
+    public Task<CodeViewInfo> GetCodeViewAsync(CodeViewRequest request, CancellationToken token = default) =>
+        CallAsync<CodeViewInfo>("codeView.info", request, token);
+    public Task<CodeText> GetCodeViewLinesAsync(CodeViewLinesRequest request, CancellationToken token = default) =>
+        CallAsync<CodeText>("codeView.lines", request, token);
+    public Task<CodeViewPosition> LocateInCodeViewAsync(CodeViewLocateRequest request, CancellationToken token = default) =>
+        CallAsync<CodeViewPosition>("codeView.locate", request, token);
+    public Task<CodeViewPosition> SyncCodeViewAsync(CodeViewSyncRequest request, CancellationToken token = default) =>
+        CallAsync<CodeViewPosition>("codeView.sync", request, token);
+    public Task<SessionInfo> MarkProceduresAsync(MarkProceduresRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("memory.markProcedures", request, token);
+    public Task<SessionInfo> MarkTypesAsync(MarkTypesRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("memory.markTypes", request, token);
+    public Task<SessionInfo> MarkStringsAsync(MarkStringsRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("memory.markStrings", request, token);
+    public Task<SearchAreaCheck> CheckSearchAreaAsync(SearchAreaRequest request, CancellationToken token = default) =>
+        CallAsync<SearchAreaCheck>("memory.checkSearchArea", request, token);
+    public Task<ResourcePreviewInfo> PreviewResourceAsync(ResourceRequest request, CancellationToken token = default) =>
+        CallAsync<ResourcePreviewInfo>("resources.preview", request, token);
     public Task<JobInfo> GetJobAsync(Guid jobId, CancellationToken token = default) =>
         CallAsync<JobInfo>("jobs.get", new JobRequest(jobId), token);
     public Task<JobInfo> CancelJobAsync(Guid jobId, CancellationToken token = default) =>

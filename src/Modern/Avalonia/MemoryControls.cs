@@ -24,6 +24,18 @@ internal static class MemoryBrushes
         new(value, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("monospace"), size, brush);
 }
 
+// Forms colors search results by image-map classification (AddressSearchResult.SelectBgColor).
+public static class SearchBrushes
+{
+    public static readonly global::Avalonia.Data.Converters.IValueConverter KindConverter =
+        new global::Avalonia.Data.Converters.FuncValueConverter<string?, IBrush>(kind => kind switch
+        {
+            "code" => MemoryBrushes.Code,
+            "data" => MemoryBrushes.Data,
+            _ => Brushes.Transparent
+        });
+}
+
 // Addressed hex/text rows with Forms-style byte range selection; bytes are shaded by host image-map kind.
 public sealed class HexViewControl : Control
 {

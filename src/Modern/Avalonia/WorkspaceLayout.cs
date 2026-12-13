@@ -29,8 +29,16 @@ public class SourceDocument : Document
 {
     private string text = "";
     private bool hasMore;
+    private bool colorize;
+    private IReadOnlyList<CodeLine>? lines;
     private IAsyncRelayCommand? loadMoreCommand;
-    public required string Text { get => text; set => SetProperty(ref text, value); }
+    public required string Text { get => text; set { if (SetProperty(ref text, value)) { lines = null; OnPropertyChanged(nameof(Lines)); } } }
+    // C sources are colored like the Forms code view; other documents are shown as plain lines.
+    public bool Colorize { get => colorize; set { if (SetProperty(ref colorize, value)) { lines = null; OnPropertyChanged(nameof(Lines)); } } }
+    public IReadOnlyList<CodeLine> Lines => lines ??= Colorize ? CSyntax.Colorize(Text) : CSyntax.Plain(Text);
+    public int SelectedLine { get; set; } = -1;
+    public int SelectionAnchor { get; set; } = -1;
+    public IAsyncRelayCommand? CopyLinesCommand { get; set; }
     public bool HasMore { get => hasMore; set { SetProperty(ref hasMore, value); LoadMoreCommand?.NotifyCanExecuteChanged(); } }
     public IAsyncRelayCommand? LoadMoreCommand { get => loadMoreCommand; set => SetProperty(ref loadMoreCommand, value); }
     public Guid SessionId { get; set; }
@@ -174,9 +182,166 @@ public sealed class MemoryDocument : SourceDocument
     }
 }
 
+// The Windows Forms combined code view: the whole-program mixed code/data listing beside the code of every procedure
+// (or a segment's globals) or a control flow graph. Both panes are host-side virtual documents scrolled in step.
+public sealed class CodeDocument : SourceDocument
+{
+    private string address = "";
+    private IReadOnlyList<CodeLine> listing = [];
+    private IReadOnlyList<CodeLine> code = [];
+    private int selectedListing = -1, listingAnchor = -1, selectedCode = -1, codeAnchor = -1, listingTop, codeTop;
+    private string? mirroredAddress;
+    private bool showGraph;
+    private FlowGraph? graph;
+    private FlowGraphNode? selectedNode;
+    private double zoom = 1;
+    private Guid? procedureId;
+    private string? procedureName;
+    private AnalysisStage stage;
+    private string activePane = "listing";
+    private readonly List<string> history = [];
+    private int historyIndex = -1;
+    public required ProgramInfo Program { get; init; }
+    // Set for a segment's globals view (Forms DisplayGlobals); null for procedure views.
+    public string? SegmentAddress { get; init; }
+    public bool IsGlobals => SegmentAddress is not null;
+    // The procedure the view was opened for; Forms uses it for the window title and the control graph.
+    public ProcedureInfo? OpenedProcedure { get; set; }
+    // The procedure shown at the top of the code pane.
+    public Guid? ProcedureId { get => procedureId; set { SetProperty(ref procedureId, value); NotifyCommands(); } }
+    public string? ProcedureName { get => procedureName; set { SetProperty(ref procedureName, value); OnPropertyChanged(nameof(CodeHeader)); } }
+    public AnalysisStage Stage { get => stage; set { SetProperty(ref stage, value); OnPropertyChanged(nameof(CodeHeader)); } }
+    public string CodeHeader => IsGlobals ? "Global variables"
+        : $"{(Stage == AnalysisStage.Completed ? "Decompiled code" : "Intermediate code")}{(ProcedureName is { } name ? "  |  " + name : "")}";
+    public string Address { get => address; set { SetProperty(ref address, value); GoCommand?.NotifyCanExecuteChanged(); } }
+    public IReadOnlyList<CodeLine> Listing { get => listing; set => SetProperty(ref listing, value); }
+    public IReadOnlyList<CodeLine> Code { get => code; set => SetProperty(ref code, value); }
+    public int ListingTop { get => listingTop; set { if (SetProperty(ref listingTop, value)) ListingScrolled?.Invoke(); } }
+    public int CodeTop { get => codeTop; set { if (SetProperty(ref codeTop, value)) CodeScrolled?.Invoke(); } }
+    // Positions the panes without raising the scroll handlers, when the host mapped one pane to the other.
+    public void SetListingTop(int line) { listingTop = line; OnPropertyChanged(nameof(ListingTop)); }
+    public void SetCodeTop(int line) { codeTop = line; OnPropertyChanged(nameof(CodeTop)); }
+    public int SelectedListing
+    {
+        get => selectedListing;
+        set
+        {
+            if (!SetProperty(ref selectedListing, value)) return;
+            activePane = "listing";
+            MirroredAddress = SelectedListingLine?.Address;
+            NotifyCommands();
+        }
+    }
+    public int ListingAnchor { get => listingAnchor; set => SetProperty(ref listingAnchor, value); }
+    public int SelectedCode
+    {
+        get => selectedCode;
+        set
+        {
+            if (!SetProperty(ref selectedCode, value)) return;
+            activePane = "code";
+            MirroredAddress = SelectedCodeLine?.Address ?? MirroredAddress;
+            NotifyCommands();
+        }
+    }
+    public int CodeAnchor { get => codeAnchor; set => SetProperty(ref codeAnchor, value); }
+    public CodeLine? SelectedListingLine => selectedListing >= 0 && selectedListing < listing.Count ? listing[selectedListing] : null;
+    public CodeLine? SelectedCodeLine => selectedCode >= 0 && selectedCode < code.Count ? code[selectedCode] : null;
+    public string? MirroredAddress { get => mirroredAddress; set => SetProperty(ref mirroredAddress, value); }
+    // "listing" or "code": the pane the last selection or focus was in, as Forms uses the focused text view.
+    public string ActivePane { get => activePane; set { activePane = value; NotifyCommands(); } }
+    public bool ShowGraph { get => showGraph; set { SetProperty(ref showGraph, value); OnPropertyChanged(nameof(ShowCode)); NotifyCommands(); } }
+    public bool ShowCode => !showGraph;
+    public FlowGraph? Graph { get => graph; set => SetProperty(ref graph, value); }
+    public FlowGraphNode? SelectedNode { get => selectedNode; set { SetProperty(ref selectedNode, value); NotifyCommands(); } }
+    public double Zoom { get => zoom; set => SetProperty(ref zoom, value); }
+    public int SyncGeneration { get; set; }
+    public Action? ListingScrolled { get; set; }
+    public Action? CodeScrolled { get; set; }
+    public IAsyncRelayCommand? GoCommand { get; set; }
+    public IAsyncRelayCommand? BackCommand { get; set; }
+    public IAsyncRelayCommand? ForwardCommand { get; set; }
+    public IAsyncRelayCommand<CodeSpan>? NavigateCommand { get; set; }
+    public IAsyncRelayCommand<FlowGraphNode>? NodeCommand { get; set; }
+    public IAsyncRelayCommand? ViewCodeCommand { get; set; }
+    public IAsyncRelayCommand? ViewGraphCommand { get; set; }
+    public IAsyncRelayCommand? OpenInNewTabCommand { get; set; }
+    public IAsyncRelayCommand? EditDeclarationCommand { get; set; }
+    public IAsyncRelayCommand? EditCommentCommand { get; set; }
+    public IAsyncRelayCommand? EditLabelCommand { get; set; }
+    public IAsyncRelayCommand? CopyCommand { get; set; }
+    public IAsyncRelayCommand? TextEncodingCommand { get; set; }
+    public IRelayCommand? ActivateListingCommand { get; set; }
+    public IRelayCommand? ActivateCodeCommand { get; set; }
+    public IRelayCommand? ZoomInCommand { get; set; }
+    public IRelayCommand? ZoomOutCommand { get; set; }
+    public IRelayCommand? ZoomResetCommand { get; set; }
+    public IEnumerable<IRelayCommand?> Commands => [GoCommand, BackCommand, ForwardCommand, ViewCodeCommand, ViewGraphCommand,
+        OpenInNewTabCommand, EditDeclarationCommand, EditCommentCommand, EditLabelCommand, CopyCommand, TextEncodingCommand];
+    public void NotifyCommands()
+    {
+        foreach (var command in Commands) command?.NotifyCanExecuteChanged();
+    }
+    public bool CanGoBack => historyIndex > 0;
+    public bool CanGoForward => historyIndex + 1 < history.Count;
+    public string HistoryAddress(int delta) => history[historyIndex + delta];
+    public void CommitLocation(string current, int historyDelta = 0)
+    {
+        if (historyDelta != 0)
+            historyIndex += historyDelta;
+        else if (historyIndex < 0 || history[historyIndex] != current)
+        {
+            history.RemoveRange(historyIndex + 1, history.Count - historyIndex - 1);
+            history.Add(current);
+            if (history.Count > 256) history.RemoveAt(0);
+            historyIndex = history.Count - 1;
+        }
+        Address = current;
+        BackCommand?.NotifyCanExecuteChanged();
+        ForwardCommand?.NotifyCanExecuteChanged();
+    }
+}
+
+// The Forms resource editor: a decoded preview where the engine recognizes the format, and the bytes as a hex dump.
+public sealed class ResourceDocument : SourceDocument
+{
+    private ResourcePreviewInfo? preview;
+    private global::Avalonia.Media.Imaging.Bitmap? image;
+    private int selectedTab;
+    public required ResourceInfo Resource { get; set; }
+    public ResourcePreviewInfo? Preview
+    {
+        get => preview;
+        set
+        {
+            SetProperty(ref preview, value);
+            foreach (var name in new[] { nameof(Kind), nameof(Description), nameof(IsImage), nameof(IsText), nameof(IsTable), nameof(IsBinary),
+                nameof(PreviewText), nameof(Entries) })
+                OnPropertyChanged(name);
+        }
+    }
+    public string Kind => Preview?.Kind ?? "Binary";
+    public string Description => Preview is { } info ? $"{info.Description}  |  {Resource.Type}  |  {Resource.Length:N0} bytes" : "Loading...";
+    public bool IsImage => Kind == "Image" && Image is not null;
+    public bool IsText => Kind == "Text";
+    public bool IsTable => Kind is "Table" or "Audio";
+    public bool IsBinary => !IsImage && !IsText && !IsTable;
+    public string? PreviewText => Preview?.Text;
+    public IReadOnlyList<ResourceEntry> Entries => Preview?.Entries ?? [];
+    public global::Avalonia.Media.Imaging.Bitmap? Image { get => image; set { SetProperty(ref image, value); OnPropertyChanged(nameof(IsImage)); OnPropertyChanged(nameof(IsBinary)); } }
+    public int SelectedTab { get => selectedTab; set => SetProperty(ref selectedTab, value); }
+    public IAsyncRelayCommand? SaveCommand { get; set; }
+}
+
 public sealed class ImportsDocument : SourceDocument
 {
     private ImportInfo? selectedImport;
+    private ImportSort sortBy = ImportSort.Address;
+    private bool descending;
+    public ImportSort SortBy { get => sortBy; set { SetProperty(ref sortBy, value); OnPropertyChanged(nameof(SortIndicator)); } }
+    public bool Descending { get => descending; set { SetProperty(ref descending, value); OnPropertyChanged(nameof(SortIndicator)); } }
+    public string SortIndicator => $"Sorted by {SortBy.ToString().ToLowerInvariant()} {(Descending ? "(descending)" : "(ascending)")}";
+    public IAsyncRelayCommand<string>? SortCommand { get; set; }
     public ObservableCollection<ImportInfo> Imports { get; } = [];
     public ImportInfo? SelectedImport { get => selectedImport; set { SetProperty(ref selectedImport, value); NavigateCommand?.NotifyCanExecuteChanged(); } }
     public IAsyncRelayCommand? NavigateCommand { get; set; }

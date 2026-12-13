@@ -79,11 +79,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SaveProjectCommand = Command(() => SaveAsync(forceChoose: false),
             () => SelectedSession is { IsAssembled: false } session && (session.ProjectPath is not null || chooseProjectPath is not null));
         RefreshCommand = Command(async () => await ApplyStateAsync(await client.GetStateAsync(token)), () => true);
-        DecompileCommand = Command(DecompileAsync, () => SelectedSession is not null);
+        DecompileCommand = Command(DecompileAsync, () => SelectedSession is { AnalysisStage: not AnalysisStage.Completed } && activeJob is null);
         ScanCommand = Command(ScanAsync, () => SelectedSession is { JobId: null, AnalysisStage: AnalysisStage.Initial });
         CancelCommand = new AsyncRelayCommand(() => ExecuteAsync(CancelAsync), () => activeJob is not null && IsConnected);
         NavigateProcedureCommand = Command(NavigateProcedureAsync, () => SelectedProcedure is not null);
-        OpenProcedureCommand = Command(OpenProcedureAsync, () => SelectedProcedure is not null && SelectedSession?.AnalysisStage == AnalysisStage.Completed);
+        OpenProcedureCommand = Command(OpenProcedureAsync, () => SelectedProcedure is not null && SelectedSession?.AnalysisStage >= AnalysisStage.Scanned);
         RenameCommand = Command(RenameAsync, () => SelectedProcedure is not null && SelectedSession?.AnalysisStage == AnalysisStage.Completed && !string.IsNullOrWhiteSpace(RenameText));
         MoreProceduresCommand = Command(MoreProceduresAsync, () => procedureOffset is not null);
         OpenOutputCommand = Command(OpenOutputAsync, () => SelectedOutput is not null);
@@ -122,6 +122,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ResetLayoutCommand = new RelayCommand(ResetLayout);
         CloseAllDocumentsCommand = new RelayCommand(CloseAllDocuments);
         InitializeWorkspaceCommands();
+        InitializeCodeCommands();
+        InitializeSearchCommands();
     }
 
     private IAsyncRelayCommand Command(Func<Task> operation, Func<bool> enabled) =>
@@ -196,6 +198,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (!SetProperty(ref searchQuery, value)) return;
             ++searchGeneration;
             searchOffset = null;
+            searchSource = null;
             SelectedSearchHit = null;
             SearchHits.Clear();
             NotifyCommands();
@@ -321,6 +324,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SaveProjectCommand?.NotifyCanExecuteChanged();
         OpenRecentCommand?.NotifyCanExecuteChanged();
         NotifyWorkspaceCommands();
+        NotifyCodeCommands();
+        NotifySearchCommands();
         foreach (var document in factory.OpenDocuments)
         {
             document.LoadMoreCommand?.NotifyCanExecuteChanged();
@@ -578,21 +583,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private Task DecompileAsync() => RunAnalysisAsync(scanOnly: false);
 
-    private async Task RunAnalysisAsync(bool scanOnly)
+    private async Task RunAnalysisAsync(bool scanOnly = false, bool nextPhase = false)
     {
         var session = SelectedSession ?? throw new InvalidOperationException("Select a session.");
         session = await client.GetSessionAsync(session.Id, token);
-        JobInfo job;
-        if (scanOnly)
-            job = await client.ScanAsync(session.Id, token);
-        else if (session.JobId is { } existing)
-        {
-            job = await client.GetJobAsync(existing, token);
-            if (session.AnalysisStage == AnalysisStage.Scanned && job.State == JobState.Completed)
-                job = await client.DecompileAsync(session.Id, token);
-        }
-        else
-            job = await client.DecompileAsync(session.Id, token);
+        var job = nextPhase ? await client.NextPhaseAsync(session.Id, token)
+            : scanOnly ? await client.ScanAsync(session.Id, token)
+            : await client.DecompileAsync(session.Id, token);
         activeJob = job.Id;
         NotifyCommands();
         try
@@ -613,9 +610,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await LoadResultsAsync(session);
             if (SelectedOutput is not null)
                 await OpenOutputAsync();
-            Status = session.AnalysisStage == AnalysisStage.Scanned
-                ? $"Scanned - {Procedures.Count} procedures loaded; finish decompilation to view source"
-                : $"Completed - {Procedures.Count} procedures loaded, {Outputs.Count} documents";
+            Status = session.AnalysisStage switch
+            {
+                AnalysisStage.Scanned => $"Scanned - {Procedures.Count} procedures loaded; analyze data flow or finish decompilation",
+                AnalysisStage.Analyzed => $"Analyzed - data flow of {Procedures.Count} procedures; reconstruct data types to finish",
+                _ => $"Completed - {Procedures.Count} procedures loaded, {Outputs.Count} documents"
+            };
             AppendActivity(Status);
         }
         finally { activeJob = null; NotifyCommands(); }
@@ -652,7 +652,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         var job = await client.GetJobAsync(jobId, token);
         ShowDiagnostics(job);
-        if (job.State != JobState.Completed && session.AnalysisStage != AnalysisStage.Scanned) return;
+        if (job.State != JobState.Completed && session.AnalysisStage < AnalysisStage.Scanned) return;
         proceduresReady = true;
         procedureFilterDelay?.Cancel();
         var generation = ++procedureQueryGeneration;
@@ -696,12 +696,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var session = SelectedSession ?? throw new InvalidOperationException("Select a session.");
         var procedure = SelectedProcedure ?? throw new InvalidOperationException("Select a procedure.");
-        await LoadSourceAsync(session, procedure.Id, procedure.Name + ".c", procedure: true);
+        await OpenCodeAsync(session, procedure);
     }
 
-    private Task NavigateProcedureAsync() => SelectedSession?.AnalysisStage == AnalysisStage.Scanned
-        ? DisassemblyAsync()
-        : OpenProcedureAsync();
+    private Task NavigateProcedureAsync() => OpenProcedureAsync();
 
     private async Task LoadSourceAsync(SessionInfo session, Guid id, string title, bool procedure, bool activate = true)
     {
@@ -715,6 +713,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         var chunk = await Read(0);
         var document = factory.AddSource(id.ToString(), title, chunk.Text, activate);
+        document.Colorize = Path.GetExtension(title) is ".c" or ".h" or ".inc";
         document.Descriptor = new(procedure ? "procedure" : "output", session.Id, Argument: id.ToString(), Name: title);
         document.SessionId = session.Id;
         document.Revision = session.Revision;
@@ -989,7 +988,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             break;
         case "Globals":
             var region = (MemoryRegionInfo) (node.Item ?? throw new InvalidOperationException("Missing segment."));
-            await LoadGlobalsDocumentAsync(session, SelectedProgram!, region.Address, region.Name);
+            await OpenGlobalsCodeAsync(session, SelectedProgram!, region.Address, region.Name);
             break;
         case "Platform":
             await EditProgramPropertiesAsync();
@@ -1111,15 +1110,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task LoadImportsDocumentAsync(SessionInfo session, ProgramInfo program, bool activate = true)
     {
-        var page = await client.GetImportsAsync(new(session.Id, program.Id, ExpectedRevision: session.Revision), token);
-        var document = factory.AddDocument(new ImportsDocument
-        {
-            Id = $"imports-{session.Id}-{program.Id}", Title = $"Imports - {program.Name}", Text = "",
-            SessionId = session.Id, Revision = session.Revision, CanClose = true
-        }, activate);
+        var id = $"imports-{session.Id}-{program.Id}";
+        var document = factory.OpenDocuments.OfType<ImportsDocument>().FirstOrDefault(item => item.Id == id)
+            ?? factory.AddDocument(new ImportsDocument
+            {
+                Id = id, Title = $"Imports - {program.Name}", Text = "", SessionId = session.Id, Revision = session.Revision, CanClose = true
+            }, activate);
+        if (activate) factory.AddDocument(document, activate);
+        var page = await client.GetImportsAsync(new(session.Id, program.Id, ExpectedRevision: session.Revision,
+            SortBy: document.SortBy, Descending: document.Descending), token);
         document.Descriptor = new("imports", session.Id, program.Id);
         document.Imports.Clear();
         foreach (var import in page.Items) document.Imports.Add(import);
+        document.SessionId = session.Id;
         document.Revision = session.Revision;
         document.HasMore = page.NextOffset is not null;
         document.Reload = updated => LoadImportsDocumentAsync(updated, program, activate: false);
@@ -1129,11 +1132,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var latest = Sessions.First(item => item.Id == document.SessionId);
             await LoadMemoryAsync(latest, program, import.Address);
         }, () => document.SelectedImport is not null);
+        // ViewImportsPane: clicking the sorted column inverts the order; another column sorts ascending.
+        document.SortCommand = new AsyncRelayCommand<string>(column => ExecuteAsync(async () =>
+        {
+            var sort = Enum.Parse<ImportSort>(column ?? throw new InvalidOperationException("Choose a column."));
+            document.Descending = sort == document.SortBy && !document.Descending;
+            document.SortBy = sort;
+            await LoadImportsDocumentAsync(Sessions.First(item => item.Id == document.SessionId), program, activate: false);
+        }, busy: true), _ => IsConnected && !IsBusy);
         document.LoadMoreCommand = Command(async () =>
         {
-            page = await client.GetImportsAsync(new(session.Id, program.Id,
+            page = await client.GetImportsAsync(new(document.SessionId, program.Id,
                 page.NextOffset ?? throw new InvalidOperationException("No more imports."),
-                ExpectedRevision: document.Revision), token);
+                ExpectedRevision: document.Revision, SortBy: document.SortBy, Descending: document.Descending), token);
             foreach (var import in page.Items) document.Imports.Add(import);
             document.HasMore = page.NextOffset is not null;
         }, () => document.HasMore);
@@ -1201,17 +1212,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Status = "Analysis options saved for this shared session.";
     }
 
-    private async Task SearchMemoryAsync()
+    private Task SearchMemoryAsync()
     {
-        var session = SelectedSession ?? throw new InvalidOperationException("Select a session.");
-        var program = SelectedProgram ?? throw new InvalidOperationException("Select a program.");
-        SearchHits.Clear();
-        SelectedSearchHit = null;
-        searchOffset = null;
-        referenceTarget = null;
-        var generation = ++searchGeneration;
-        await ReadSearchPageAsync(session, program, SearchQuery, 0, generation);
-        factory.ShowTool("Search");
+        var query = SearchQuery;
+        return StartSearchAsync($"Search for {query}", SearchView.Data, (session, program) => (offset, view) =>
+            client.SearchMemoryAsync(new(session.Id, program.Id, query, offset, ExpectedRevision: session.Revision, View: view), token));
     }
 
     private async Task NavigateSearchResultAsync(int direction)
@@ -1232,37 +1237,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (SelectedSearchHit == hit) Status = $"Search result {target + 1}: {hit.Address}";
     }
 
+    // AddressSearchResult navigates to the memory view; ProcedureSearchResult shows the code and the memory view.
     private async Task OpenSearchResultAsync()
     {
         var hit = SelectedSearchHit ?? throw new InvalidOperationException("Select a search result.");
-        var session = SelectedSession ?? throw new InvalidOperationException("Select a session.");
-        var program = SelectedProgram ?? throw new InvalidOperationException("Select a program.");
-        await LoadDisassemblyAsync(session, program, hit.Address);
+        var (session, program) = SearchTarget();
+        if (hit.ProcedureId is { } procedure)
+            await OpenCodeAsync(session, procedure);
+        await LoadMemoryAsync(session, program, hit.Address);
     }
 
     private async Task MoreSearchResultsAsync()
     {
-        var session = SelectedSession ?? throw new InvalidOperationException("Select a session.");
-        var program = SelectedProgram ?? throw new InvalidOperationException("Select a program.");
         var offset = searchOffset ?? throw new InvalidOperationException("There are no more search results.");
-        if (referenceTarget is { } target)
-            await ReadReferencePageAsync(session, program, target, offset, searchGeneration);
-        else
-            await ReadSearchPageAsync(session, program, SearchQuery, offset, searchGeneration);
-    }
-
-    private async Task ReadSearchPageAsync(SessionInfo session, ProgramInfo program, string query, int offset, int generation)
-    {
-        var page = await client.SearchMemoryAsync(
-            new(session.Id, program.Id, query, offset, ExpectedRevision: session.Revision), token);
-        if (generation != searchGeneration || SelectedProgram?.Id != program.Id
-            || SelectedSession?.Id != session.Id || SelectedSession.Revision != session.Revision)
-            return;
-        foreach (var hit in page.Items)
-            SearchHits.Add(hit);
-        searchOffset = page.NextOffset;
-        Status = $"Search found {page.Total} location(s).";
-        NotifyCommands();
+        await ReadSearchPageAsync(offset, searchGeneration, SearchTarget().Session);
     }
 
     private async Task LoadCallGraphAsync()
@@ -1307,7 +1295,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var session = SelectedSession ?? throw new InvalidOperationException("Select a session.");
         var node = SelectedCallGraphNode ?? throw new InvalidOperationException("Select a call-graph procedure.");
-        await LoadSourceAsync(session, node.ProcedureId, node.Name + ".c", procedure: true);
+        await OpenCodeAsync(session, node.ProcedureId);
     }
 
     private async Task LoadResourcesAsync()
@@ -1352,14 +1340,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task LoadResourceDocumentAsync(SessionInfo session, ResourceInfo resource, bool activate = true)
     {
-        var chunk = await client.ReadResourceAsync(
-            new(session.Id, resource.ProgramId, resource.Id, ExpectedRevision: session.Revision), token);
-        var document = factory.AddSource($"resource-{resource.Id:N}", resource.Path,
-            FormatResource(chunk.Bytes, chunk.Offset), activate);
+        var id = $"resource-{resource.Id:N}";
+        var preview = await client.PreviewResourceAsync(new(session.Id, resource.ProgramId, resource.Id, ExpectedRevision: session.Revision), token);
+        var chunk = await client.ReadResourceAsync(new(session.Id, resource.ProgramId, resource.Id, ExpectedRevision: session.Revision), token);
+        var document = factory.OpenDocuments.OfType<ResourceDocument>().FirstOrDefault(item => item.Id == id)
+            ?? factory.AddDocument(new ResourceDocument { Id = id, Title = resource.Path, Text = "", Resource = resource, CanClose = true }, activate);
+        if (activate) factory.AddDocument(document, activate);
+        document.Resource = resource;
         document.Descriptor = new("resource", session.Id, resource.ProgramId,
             System.Text.Json.JsonSerializer.Serialize(resource, WireProtocol.Json));
         document.SessionId = session.Id;
         document.Revision = session.Revision;
+        document.Image = preview is { Kind: "Image", Image: { } image } ? CreateBitmap(image) : null;
+        document.Preview = preview;
+        document.SelectedTab = document.IsBinary ? 1 : 0;
+        document.Text = FormatResource(chunk.Bytes, chunk.Offset);
         document.HasMore = chunk.NextOffset is not null;
         document.Reload = updated => LoadResourceDocumentAsync(updated, resource, activate: false);
         document.LoadMoreCommand = new AsyncRelayCommand(() => ExecuteAsync(async () =>
@@ -1372,11 +1367,36 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             document.Text += Environment.NewLine + FormatResource(chunk.Bytes, chunk.Offset);
             document.HasMore = chunk.NextOffset is not null;
         }), () => document.HasMore && IsConnected);
+        document.SaveCommand = Command(async () =>
+        {
+            var extension = (resource.FileExtension ?? ".bin").TrimStart('.');
+            var path = await Dialogs.ChooseSaveFileAsync("Save resource", extension, $"{resource.Name}.{extension}");
+            if (path is null) return;
+            var bytes = new List<byte>();
+            for (int? offset = 0; offset is { } next;)
+            {
+                var page = await client.ReadResourceAsync(new(document.SessionId, resource.ProgramId, resource.Id, next, ExpectedRevision: document.Revision), token);
+                bytes.AddRange(page.Bytes);
+                offset = page.NextOffset;
+            }
+            await File.WriteAllBytesAsync(path, bytes.ToArray(), token);
+            Status = $"Saved {resource.Path} to {path}.";
+            AppendActivity(Status);
+        }, () => dialogs is not null);
     }
 
+    private static global::Avalonia.Media.Imaging.Bitmap? CreateBitmap(byte[] image)
+    {
+        try { return new global::Avalonia.Media.Imaging.Bitmap(new MemoryStream(image)); }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException
+            or IOException or global::System.Runtime.InteropServices.ExternalException) { return null; }
+    }
+
+    // The Forms memory control's layout: offset, hexadecimal bytes and printable characters.
     private static string FormatResource(byte[] bytes, int offset) =>
         string.Join(Environment.NewLine, bytes.Chunk(16).Select((row, index) =>
-            $"{offset + index * 16:X8}  {Convert.ToHexString(row)}"));
+            $"{offset + index * 16:X8}  {string.Join(" ", row.Select(value => value.ToString("X2"))),-47}  " +
+            new string(row.Select(value => value is >= 0x20 and < 0x7F ? (char) value : '.').ToArray())));
 
     private async Task NavigateDiagnosticAsync()
     {
@@ -1398,6 +1418,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SelectedResource = null;
         MemoryRegions.Clear();
         SearchHits.Clear();
+        SelectedSearchItems.Clear();
+        searchSource = null;
         CallGraphNodes.Clear();
         Resources.Clear();
         CallGraphText = "";

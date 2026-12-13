@@ -92,46 +92,13 @@ namespace Reko.Gui.ViewModels.Dialogs
 
         public StringFinderCriteria GetCriteria(int characterType, int stringKind, int minLength)
         {
-            Encoding encoding;
-            PrimitiveType charType;
-            Func<ByteMemoryArea, Address, long, EndianImageReader> rdrCreator;
-            switch (characterType)
-            {
-            default:
-                encoding = Encoding.ASCII;
-                charType = PrimitiveType.Char;
-                rdrCreator = (m, a, b) => new LeImageReader(m, a, b);
-                break;
-            case 1:
-                encoding = Encoding.GetEncoding("utf-16LE");
-                charType = PrimitiveType.WChar;
-                rdrCreator = (m, a, b) => new LeImageReader(m, a, b);
-                break;
-            case 2:
-                encoding = Encoding.GetEncoding("utf-16BE");
-                charType = PrimitiveType.WChar;
-                rdrCreator = (m, a, b) => new BeImageReader(m, a, b);
-                break;
-            }
-
-            StringType strType;
-            switch (stringKind)
-            {
-            default: strType = StringType.NullTerminated(charType); break;
-            case 1: strType = StringType.LengthPrefixedStringType(charType, PrimitiveType.Byte); break;
-            case 2: case 3: strType = StringType.LengthPrefixedStringType(charType, PrimitiveType.UInt16); break;
-            }
-
             var searchAreasListOption = this.SearchAreasMru[this.SelectedMruIndex];
-            var searchAreas = (searchAreasListOption.Value is List<SearchArea> sa && sa.Count != 0)
-                ? sa
-                : null;
-            return new StringFinderCriteria(
-                StringType: strType,
-                Encoding: encoding,
-                Areas: searchAreas,  
-                MinimumLength: minLength,
-                CreateReader: rdrCreator);
+            var searchAreas = searchAreasListOption.Value as List<SearchArea>;
+            return StringFinderCriteriaFactory.Create(
+                (StringCharacterType) characterType,
+                (StringLayout) stringKind,
+                minLength,
+                searchAreas);
         }
 
         public async ValueTask SelectSearchArea()

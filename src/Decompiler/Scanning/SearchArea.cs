@@ -208,7 +208,8 @@ namespace Reko.Scanning
                     switch (c)
                     {
                     case ',':
-                        segName = freeFormAreas.Substring(iBegin, i - iBegin);
+                        // i is past the comma, which is not part of the name.
+                        segName = freeFormAreas.Substring(iBegin, i - 1 - iBegin).Trim();
                         area = SearchArea.FromSegment(program, segName);
                         if (area is not null)
                         {
@@ -227,7 +228,7 @@ namespace Reko.Scanning
             }
             if (state == State.SegmentName)
             {
-                segName = freeFormAreas.Substring(iBegin, i - iBegin);
+                segName = freeFormAreas.Substring(iBegin, i - iBegin).Trim();
                 area = SearchArea.FromSegment(program, segName);
                 if (area is not null)
                 {

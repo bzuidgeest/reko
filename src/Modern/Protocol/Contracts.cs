@@ -48,7 +48,9 @@ public sealed record SegmentProcedureRequest(Guid SessionId, Guid ProgramId, str
 public sealed record GlobalsRequest(Guid SessionId, Guid ProgramId, string SegmentAddress, int Offset = 0, int Count = 200, long? ExpectedRevision = null);
 public sealed record GlobalInfo(string Address, string Name, string Type, int Size, string Value);
 public sealed record GlobalsPage(IReadOnlyList<GlobalInfo> Items, int Total, int? NextOffset, long Revision);
-public sealed record ReferencesRequest(Guid SessionId, Guid ProgramId, string Address, int Offset = 0, int Count = 100, long? ExpectedRevision = null);
+// Addresses, when set, finds what points to any of them, as Forms does for a multiple selection.
+public sealed record ReferencesRequest(Guid SessionId, Guid ProgramId, string Address, int Offset = 0, int Count = 100, long? ExpectedRevision = null,
+    IReadOnlyList<string>? Addresses = null, SearchView View = SearchView.Default);
 public sealed record SymbolsRequest(Guid SessionId, Guid ProgramId, string Path);
 public sealed record SymbolInfo(string? Address, string? Name, string Type);
 public sealed record SymbolList(string Path, string Source, IReadOnlyList<SymbolInfo> Items, int Total);
@@ -65,7 +67,9 @@ public sealed record ProjectDetails(Guid SessionId, string InputPath, IReadOnlyL
     IReadOnlyList<string> MetadataFiles, IReadOnlyList<string> ScriptFiles, long Revision);
 public enum ProjectInputKind { Binary, Metadata, Script }
 public sealed record ProjectInputRequest(Guid SessionId, ProjectInputKind Kind, string Path, bool Add, long ExpectedRevision);
-public enum AnalysisStage { Initial, Scanned, Completed }
+// Mirrors the Windows Forms decompiler phases: loaded, scanned, data flow analyzed, and types reconstructed and structured.
+public enum AnalysisStage { Initial, Scanned, Analyzed, Completed }
+public sealed record RevisionRequest(Guid SessionId, long ExpectedRevision);
 public sealed record SessionInfo(Guid Id, string InputPath, IReadOnlyList<ProgramInfo> Programs, Guid? JobId, long Revision = 1,
     AnalysisOptions? AnalysisOptions = null, AnalysisStage AnalysisStage = AnalysisStage.Initial, string? ProjectPath = null,
     bool IsAssembled = false);
@@ -113,11 +117,28 @@ public sealed record ProcedureDetail(ProcedureInfo Procedure, OutputChunk Source
 public sealed record ProgramRequest(Guid SessionId, Guid ProgramId);
 public sealed record AnalysisOptions(bool ExtractResources = false);
 public sealed record SetAnalysisOptionsRequest(Guid SessionId, AnalysisOptions Options, long ExpectedRevision);
-public enum SearchMode { Text, Pattern }
+// Unscanned lists the image-map fragments the scanner did not reach (Forms "Show unscanned fragments"), Strings finds strings
+// as the Forms Find strings dialog does, and Procedures lists every procedure (Forms "Find all procedures"); they ignore Query.
+public enum SearchMode { Text, Pattern, Unscanned, Strings, Procedures }
+// The Forms "View as code/strings/data" renderings of the details column; Default picks the rendering Forms uses for the search.
+public enum SearchView { Default, Code, Strings, Data }
+public enum StringCharacters { Ascii, Utf16LittleEndian, Utf16BigEndian }
+public enum StringLayoutKind { NullTerminated, BytePrefixed, UInt16Prefixed, UInt32Prefixed }
+// Areas uses the Forms search-area syntax: segment names and [begin-end] or [begin-end) address ranges separated by commas.
+public sealed record StringSearchOptions(StringCharacters Characters = StringCharacters.Ascii,
+    StringLayoutKind Layout = StringLayoutKind.NullTerminated, int MinimumLength = 5, string? Areas = null);
+public sealed record SearchAreaRequest(Guid SessionId, Guid ProgramId, string Areas);
+public sealed record SearchAreaCheck(bool Valid, string? Formatted, string? Error);
 public sealed record SearchRequest(Guid SessionId, Guid ProgramId, string Query, int Offset = 0, int Count = 100, long? ExpectedRevision = null,
-    SearchMode Mode = SearchMode.Text);
-public sealed record SearchHit(string Address, string Preview);
-public sealed record SearchPage(IReadOnlyList<SearchHit> Items, int Total, int? NextOffset, long Revision);
+    SearchMode Mode = SearchMode.Text, StringSearchOptions? Strings = null, SearchView View = SearchView.Default);
+// The Forms result columns: Program, Address, Type (image-map data type) and the rendered Preview; Kind ("code", "data" or
+// "unknown") selects the row color. ProcedureId is set for procedure results.
+public sealed record SearchHit(string Address, string Preview, string? Type = null, string? Kind = null, int Length = 0,
+    Guid? ProcedureId = null, string? Program = null);
+public sealed record SearchPage(IReadOnlyList<SearchHit> Items, int Total, int? NextOffset, long Revision, SearchView View = SearchView.Default);
+public sealed record MarkProceduresRequest(Guid SessionId, Guid ProgramId, IReadOnlyList<string> Addresses, string? Architecture, long ExpectedRevision);
+public sealed record MarkTypesRequest(Guid SessionId, Guid ProgramId, IReadOnlyList<string> Addresses, string Type, long ExpectedRevision);
+public sealed record MarkStringsRequest(Guid SessionId, Guid ProgramId, IReadOnlyList<string> Addresses, StringSearchOptions Options, long ExpectedRevision);
 public sealed record CallGraphRequest(Guid SessionId, Guid ProgramId, int Offset = 0, int Count = 200, long? ExpectedRevision = null);
 public sealed record CallGraphNode(Guid ProcedureId, string Name, string Address);
 public sealed record CallGraphEdge(Guid CallerId, Guid CalleeId);
@@ -126,6 +147,10 @@ public sealed record ResourceListRequest(Guid SessionId, Guid ProgramId, int Off
 public sealed record ResourcePage(IReadOnlyList<ResourceInfo> Items, int Total, int? NextOffset, long Revision);
 public sealed record ResourceInfo(Guid Id, Guid ProgramId, string Name, string Path, string? Type, string? FileExtension, int Length);
 public sealed record ResourceRequest(Guid SessionId, Guid ProgramId, Guid ResourceId, int Offset = 0, int Count = WireProtocol.MaximumChunkLength, long? ExpectedRevision = null);
+// Kind is "Binary", "Image", "Text", "Table" or "Audio"; Image holds an image file in ImageFormat (.bmp, .ico, .png, .gif, .jpg).
+public sealed record ResourceEntry(string Key, string Value);
+public sealed record ResourcePreviewInfo(Guid ResourceId, string Kind, string Description, byte[]? Image, string? ImageFormat, string? Text,
+    IReadOnlyList<ResourceEntry> Entries, long Revision);
 public sealed record ResourceChunk(Guid ResourceId, byte[] Bytes, int Offset, int? NextOffset, long Revision);
 public sealed record MemoryRegionInfo(string Name, string Address, long Length, string Access, int UnitBits);
 // Offset is added to Address by the host, so frontends never perform architecture-specific address arithmetic.
@@ -156,7 +181,9 @@ public sealed record InstructionRegisterValues(string Address, IReadOnlyList<Reg
 public sealed record SetInstructionRegisterValuesRequest(Guid SessionId, Guid ProgramId, string Address, IReadOnlyList<RegisterValue> Values, long ExpectedRevision);
 public sealed record CallSiteInfo(string Address, bool IsCall, bool NoReturn, long Revision);
 public sealed record SetCallSiteRequest(Guid SessionId, Guid ProgramId, string Address, bool NoReturn, long ExpectedRevision);
-public sealed record ImportListRequest(Guid SessionId, Guid ProgramId, int Offset = 0, int Count = 200, long? ExpectedRevision = null);
+public enum ImportSort { Address, Module, Name }
+public sealed record ImportListRequest(Guid SessionId, Guid ProgramId, int Offset = 0, int Count = 200, long? ExpectedRevision = null,
+    ImportSort SortBy = ImportSort.Address, bool Descending = false);
 public sealed record ImportInfo(string Address, string? Module, string Name);
 public sealed record ImportPage(IReadOnlyList<ImportInfo> Items, int Total, int? NextOffset, long Revision);
 public sealed record DisassemblyRequest(Guid SessionId, Guid ProgramId, string Address, int Count = 100, long? ExpectedRevision = null,
@@ -168,3 +195,45 @@ public sealed record InstructionInfo(string Address, byte[] Bytes, string Text, 
 public sealed record DisassemblyPage(IReadOnlyList<InstructionInfo> Items, string? NextAddress, long Revision);
 public sealed record FormatCatalog(IReadOnlyList<string> Architectures, IReadOnlyList<string> Platforms);
 public sealed record AssemblerCatalog(IReadOnlyList<string> Architectures);
+
+// Styled code shared by all frontends. Style is null (plain), "keyword", "type", "comment", "label", "link", "mnemonic",
+// "address", "bytes" or "data". TargetKind is "address", "procedure" or "block" for navigable spans.
+public sealed record CodeSpan(string Text, string? Style = null, string? Target = null, string? TargetKind = null, Guid? ProcedureId = null);
+// Kind is "code", "data", "unknown", "comment" or "label" in listings and null in decompiled code.
+// ProcedureId is the procedure whose code the line belongs to, in the code pane of a code view.
+public sealed record CodeLine(IReadOnlyList<CodeSpan> Spans, string? Address = null, string? Kind = null, Guid? ProcedureId = null);
+public sealed record CodeText(IReadOnlyList<CodeLine> Lines, int Offset, int Total, int? NextOffset, long Revision);
+public sealed record CodeRequest(Guid SessionId, Guid ProcedureId, int Offset = 0, int Count = 1000, long? ExpectedRevision = null);
+public sealed record ProcedureCode(ProcedureInfo Procedure, CodeText Code, AnalysisStage Stage);
+public sealed record GlobalsCodeRequest(Guid SessionId, Guid ProgramId, string SegmentAddress, int Offset = 0, int Count = 1000,
+    long? ExpectedRevision = null);
+public sealed record ListingRequest(Guid SessionId, Guid ProgramId, string Address, int Count = 200, long? ExpectedRevision = null);
+// ProcedureId is the procedure whose code contains Address, so code views can follow listing navigation.
+public sealed record ListingPage(string Address, IReadOnlyList<CodeLine> Lines, string? NextAddress, string? PreviousAddress, long Revision,
+    Guid? ProcedureId = null);
+public sealed record FlowGraphNode(string Id, string Name, string Address, IReadOnlyList<CodeLine> Lines);
+public sealed record FlowGraphEdge(string From, string To);
+public sealed record FlowGraph(Guid ProcedureId, IReadOnlyList<FlowGraphNode> Nodes, IReadOnlyList<FlowGraphEdge> Edges, bool Truncated, long Revision);
+// Address is the anchor the declaration applies to: a procedure entry or the start of a typed item.
+public sealed record DeclarationInfo(string Address, string? Text, bool IsProcedure, string Hint, long Revision);
+public sealed record DeclarationRequest(Guid SessionId, Guid ProgramId, string Address, string Text);
+// Kind is "Signature", "Name", "Global" or "Invalid".
+public sealed record DeclarationCheck(bool Valid, string Kind, string? Name, string? Error);
+public sealed record SetDeclarationRequest(Guid SessionId, Guid ProgramId, string Address, string Text, long ExpectedRevision);
+public sealed record CommentInfo(string Address, string? Text, long Revision);
+public sealed record SetCommentRequest(Guid SessionId, Guid ProgramId, string Address, string? Text, long ExpectedRevision);
+public sealed record SetBlockLabelRequest(Guid SessionId, Guid ProcedureId, string BlockId, string? Label, long ExpectedRevision);
+
+// The Windows Forms combined code view as two virtual documents of a whole program: the mixed code/data listing of the
+// image map, and the code of every procedure and typed global in address order (only the segment's globals when
+// SegmentAddress is set). Frontends page the lines they display and let the host map positions between the panes.
+public enum CodePane { Listing, Code }
+public sealed record CodeViewRequest(Guid SessionId, Guid ProgramId, string? SegmentAddress = null, long? ExpectedRevision = null);
+public sealed record CodeViewInfo(int ListingLines, int CodeLines, AnalysisStage Stage, long Revision);
+public sealed record CodeViewLinesRequest(Guid SessionId, Guid ProgramId, CodePane Pane, int Offset = 0, int Count = 200,
+    string? SegmentAddress = null, long? ExpectedRevision = null);
+public sealed record CodeViewLocateRequest(Guid SessionId, Guid ProgramId, string Address, string? SegmentAddress = null, long? ExpectedRevision = null);
+public sealed record CodeViewSyncRequest(Guid SessionId, Guid ProgramId, CodePane Pane, int Line, string? SegmentAddress = null,
+    long? ExpectedRevision = null);
+// The corresponding lines of both panes; Address is the listing line's address and ProcedureId the procedure shown at CodeLine.
+public sealed record CodeViewPosition(int ListingLine, int CodeLine, string? Address, Guid? ProcedureId, string? ProcedureName, long Revision);

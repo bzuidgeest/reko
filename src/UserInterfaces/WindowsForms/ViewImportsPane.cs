@@ -181,46 +181,12 @@ namespace Reko.UserInterfaces.WindowsForms
 
             public int Compare(object x, object y)
             {
-                var itemX = (ListViewItem)x;
-                var itemY = (ListViewItem)y;
-                var importX = (ImportReference)itemX.Tag;
-                var importY = (ImportReference)itemY.Tag;
-                int cmp;
-                switch (SortColumn)
-                {
-                case 0:
-                    cmp = importX.ReferenceAddress.CompareTo(importY.ReferenceAddress);
-                    break;
-                case 1:
-                    cmp = CompareModuleNames(importX, importY);
-                    break;
-                case 2:
-                    cmp = importX.CompareTo(importY);
-                    break;
-                default:
-                    cmp = 0;
-                    break;
-                }
-                if (Order == SortOrder.Descending)
-                    cmp = -cmp;
-                return cmp;
-            }
-
-            private static int CompareModuleNames(ImportReference importX, ImportReference importY)
-            {
-                if (importX.ModuleName is null)
-                {
-                    return (importY.ModuleName is null) ? 0 : -1;
-                }
-                else if (importY.ModuleName is null)
-                {
-                    Debug.Assert(importX.ModuleName is not null);
-                    return 1;
-                }
-                else
-                {
-                    return importX.ModuleName.CompareTo(importY.ModuleName);
-                }
+                var importX = (ImportReference)((ListViewItem)x).Tag;
+                var importY = (ImportReference)((ListViewItem)y).Tag;
+                if (SortColumn is < 0 or > 2)
+                    return 0;
+                return new ImportReferenceComparer((ImportSortColumn) SortColumn, Order == SortOrder.Descending)
+                    .Compare(importX, importY);
             }
         }
     }

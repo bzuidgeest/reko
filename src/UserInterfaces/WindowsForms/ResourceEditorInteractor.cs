@@ -59,12 +59,13 @@ namespace Reko.UserInterfaces.WindowsForms
             try
             {
                 dlg = services.RequireService<IDialogFactory>().CreateResourceEditor();
-                switch (resource.Type)
-                {
-                case "Windows.BMP": GenerateWindowsBitmap(); break;
-                case "Windows.ICO": GenerateWindowsIcon(); break;
-                default: return DumpBytes();
-                }
+                // The shared decoder recognizes the PE loader's resource types and image signatures.
+                var preview = ResourceDecoder.Decode(resource);
+                if (preview.Image is null)
+                    return DumpBytes();
+                dlg.Image = preview.ImageFormat == ".ico"
+                    ? LoadIcon(preview.Image)
+                    : Image.FromStream(new MemoryStream(preview.Image));
             }
             catch
             {
@@ -73,17 +74,10 @@ namespace Reko.UserInterfaces.WindowsForms
             return (Control)dlg;
         }
 
-        private void GenerateWindowsBitmap()
+        private static Image LoadIcon(byte[] bytes)
         {
-            var stm = new MemoryStream(resource.Bytes);
-            dlg.Image = Image.FromStream(stm);
-        }
-
-        private void GenerateWindowsIcon()
-        {
-            var icon = new Icon(new MemoryStream(resource.Bytes));
-            dlg.Image = Bitmap.FromHicon(icon.Handle);
-            icon.Dispose();
+            using var icon = new Icon(new MemoryStream(bytes));
+            return icon.ToBitmap();
         }
 
         Control DumpBytes()

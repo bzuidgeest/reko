@@ -9,7 +9,6 @@ namespace Reko.Modern.Avalonia;
 
 public sealed partial class MainViewModel
 {
-    private string? referenceTarget;
     private bool layoutRestored;
 
     public IAsyncRelayCommand SaveProjectAsCommand { get; private set; } = null!;
@@ -30,7 +29,7 @@ public sealed partial class MainViewModel
         ? $"{Path.GetFileName(session.ProjectPath ?? session.InputPath)} - Reko Decompiler"
         : "Reko Decompiler";
 
-    private bool HasProcedure => SelectedProcedure is not null && SelectedSession?.AnalysisStage is AnalysisStage.Scanned or AnalysisStage.Completed;
+    private bool HasProcedure => SelectedProcedure is not null && SelectedSession?.AnalysisStage >= AnalysisStage.Scanned;
     private bool IsCompleted => SelectedSession?.AnalysisStage == AnalysisStage.Completed;
 
     private void InitializeWorkspaceCommands()
@@ -168,30 +167,7 @@ public sealed partial class MainViewModel
         document.Descriptor = new("symbols", session.Id, program.Id, path);
     }
 
-    private async Task FindReferencesAsync()
-    {
-        var session = SelectedSession ?? throw new InvalidOperationException("Select a project.");
-        var program = SelectedProgram ?? throw new InvalidOperationException("Select a program.");
-        SearchHits.Clear();
-        SelectedSearchHit = null;
-        searchOffset = null;
-        referenceTarget = Address;
-        var generation = ++searchGeneration;
-        await ReadReferencePageAsync(session, program, Address, 0, generation);
-        factory.ShowTool("Search");
-    }
-
-    private async Task ReadReferencePageAsync(SessionInfo session, ProgramInfo program, string target, int offset, int generation)
-    {
-        var page = await client.FindReferencesAsync(new(session.Id, program.Id, target, offset, ExpectedRevision: session.Revision), token);
-        if (generation != searchGeneration || SelectedProgram?.Id != program.Id
-            || SelectedSession?.Id != session.Id || SelectedSession.Revision != session.Revision)
-            return;
-        foreach (var hit in page.Items) SearchHits.Add(hit);
-        searchOffset = page.NextOffset;
-        Status = $"Found {page.Total} location(s) pointing to {target}.";
-        NotifyCommands();
-    }
+    private Task FindReferencesAsync() => StartReferencesAsync([Address]);
 
     private async Task ShowCallHierarchyAsync()
     {
@@ -232,28 +208,6 @@ public sealed partial class MainViewModel
         await ApplyStateAsync(await client.GetStateAsync(token));
         Status = $"Saved {edited.Count} assumed register value(s) for {procedure.Name}; they apply when the project is analyzed again.";
         AppendActivity(Status);
-    }
-
-    private async Task LoadGlobalsDocumentAsync(SessionInfo session, ProgramInfo program, string segmentAddress, string segmentName,
-        bool activate = true)
-    {
-        var page = await client.GetGlobalsAsync(new(session.Id, program.Id, segmentAddress, ExpectedRevision: session.Revision), token);
-        static string Format(GlobalsPage page) => string.Join(Environment.NewLine, page.Items.Select(item =>
-            $"{item.Address}  {item.Type} {(item.Name.Length > 0 ? item.Name : "")}  ({item.Size} bytes){Environment.NewLine}    {item.Value}"));
-        var document = factory.AddSource($"globals-{session.Id:N}-{program.Id:N}-{segmentAddress}", $"{segmentName} globals",
-            page.Items.Count == 0 ? "No typed global variables in this segment." : Format(page), activate);
-        document.SessionId = session.Id;
-        document.Revision = session.Revision;
-        document.Descriptor = new("globals", session.Id, program.Id, segmentAddress, segmentName);
-        document.Reload = updated => LoadGlobalsDocumentAsync(updated, program, segmentAddress, segmentName, activate: false);
-        document.HasMore = page.NextOffset is not null;
-        document.LoadMoreCommand = new AsyncRelayCommand(() => ExecuteAsync(async () =>
-        {
-            page = await client.GetGlobalsAsync(new(session.Id, program.Id, segmentAddress,
-                page.NextOffset ?? throw new InvalidOperationException("There are no more globals."), ExpectedRevision: document.Revision), token);
-            document.Text += Environment.NewLine + Format(page);
-            document.HasMore = page.NextOffset is not null;
-        }), () => document.HasMore && IsConnected);
     }
 
     private async Task OpenProjectFileAsync(SessionInfo session, string path, bool activate = true)
@@ -298,7 +252,14 @@ public sealed partial class MainViewModel
             "memory" when program is not null => new MemoryDocument { Id = item.Id, Title = item.Title, Text = "Loading...", Program = program, CanClose = true },
             "imports" when program is not null => new ImportsDocument { Id = item.Id, Title = item.Title, Text = "", CanClose = true },
             "file" when descriptor.Argument is { } path => new TextFileDocument { Id = item.Id, Title = item.Title, Text = "Loading...", Path = path, CanClose = true },
-            "output" or "procedure" or "disassembly" or "resource" or "globals" or "symbols" =>
+            "code" or "procedure" or "globals" when program is not null || descriptor.Kind == "procedure" =>
+                new CodeDocument { Id = descriptor.Kind == "procedure" && Guid.TryParse(descriptor.Argument, out var legacy)
+                        ? $"code-{session.Id:N}-{legacy:N}" : item.Id, Title = item.Title, Text = "", CanClose = true,
+                    Program = program ?? session.Programs[0], SegmentAddress = descriptor.Kind == "globals" ? descriptor.Argument : null },
+            "resource" when descriptor.Argument is { } saved
+                && System.Text.Json.JsonSerializer.Deserialize<ResourceInfo>(saved, WireProtocol.Json) is { } resource =>
+                new ResourceDocument { Id = item.Id, Title = item.Title, Text = "Loading...", Resource = resource, CanClose = true },
+            "output" or "disassembly" or "symbols" =>
                 new SourceDocument { Id = item.Id, Title = item.Title, Text = "Loading...", CanClose = true },
             _ => null
         };
@@ -319,7 +280,7 @@ public sealed partial class MainViewModel
         switch (descriptor.Kind)
         {
         case "output": await LoadSourceAsync(session, Guid.Parse(Argument()), descriptor.Name ?? "output", procedure: false, activate: false); break;
-        case "procedure": await LoadSourceAsync(session, Guid.Parse(Argument()), descriptor.Name ?? "procedure", procedure: true, activate: false); break;
+        case "code" or "procedure": await OpenCodeAsync(session, Guid.Parse(Argument()), activate: false); break;
         case "disassembly": await LoadDisassemblyAsync(session, Program(), Argument(), activate: false); break;
         case "memory": await LoadMemoryAsync(session, Program(), Argument(), activate: false); break;
         case "imports": await LoadImportsDocumentAsync(session, Program(), activate: false); break;
@@ -327,7 +288,7 @@ public sealed partial class MainViewModel
             await LoadResourceDocumentAsync(session, JsonSerializer.Deserialize<ResourceInfo>(Argument(), WireProtocol.Json)
                 ?? throw new InvalidDataException("The saved resource is invalid."), activate: false);
             break;
-        case "globals": await LoadGlobalsDocumentAsync(session, Program(), Argument(), descriptor.Name ?? Argument(), activate: false); break;
+        case "globals": await OpenGlobalsCodeAsync(session, Program(), Argument(), descriptor.Name ?? Argument(), activate: false); break;
         case "file": await OpenProjectFileAsync(session, Argument(), activate: false); break;
         case "symbols": await LoadSymbolsDocumentAsync(session, Program(), Argument(), activate: false); break;
         default: throw new InvalidDataException($"Unknown saved document kind: {descriptor.Kind}.");

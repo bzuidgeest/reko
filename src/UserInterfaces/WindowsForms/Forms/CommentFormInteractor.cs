@@ -94,7 +94,7 @@ namespace Reko.UserInterfaces.WindowsForms.Forms
         {
             if (address is null)
                 return null;
-            return program.User.Annotations[address.Value];
+            return UserDeclarations.GetComment(program, address.Value);
         }
 
         public void HideControls()
@@ -122,15 +122,7 @@ namespace Reko.UserInterfaces.WindowsForms.Forms
 
         private void ModifyComment()
         {
-            var comment = commentForm.TextBox.Text.Trim();
-            if (!string.IsNullOrEmpty(comment))
-            {
-                program.User.Annotations[address.Value] = comment;
-            }
-            else
-            {
-                program.User.Annotations.Remove(address.Value);
-            }
+            UserDeclarations.SetComment(program, address.Value, commentForm.TextBox.Text);
         }
     }
 }

@@ -56,12 +56,43 @@ Sessions and edits from other clients appear automatically through recoverable
 change polling. The UI reconnects and resynchronizes after a host restart.
 **Refresh** also fetches a fresh snapshot.
 
-- Choose **Scan** to discover procedures without completing analysis. Enter or
-  double-click on a scanned procedure opens its disassembly; **Decompile** (F5)
-  finishes the scan and opens generated source. F5 on a new session still runs
-  the complete pipeline in one step. Other clients see the same stage and jobs.
-- Select an existing session to browse results or follow its current job.
-  Failed or cancelled jobs require reopening the input to retry.
+- **Actions** follows the Windows Forms phases. **Next phase** (F10) scans,
+  then analyzes data flow, then reconstructs types and structures the code;
+  **Finish Decompilation** (F5) runs the remaining phases in one job, and
+  **Restart** returns the project to its initial phase. Restart closes the
+  project's documents but keeps every user edit: the host replays the edits
+  before the next scan. Other clients see the same phase and jobs. A failed or
+  cancelled job is retried after **Restart**.
+- Enter or double-click on a procedure opens the Forms combined code view once
+  the program is scanned, positioned at that procedure. The left pane is the
+  mixed code/data listing of the whole image (comments, procedure labels,
+  disassembly and data rows). The right pane holds the code of every procedure,
+  intermediate before decompilation and structured afterwards, or a control
+  flow graph (**View control graph**; zoom with Ctrl+wheel, +, - and Ctrl+0).
+  Global variable nodes open the same view with the segment's globals. Both
+  panes are virtual documents that the host pages on demand, and scrolling
+  either one scrolls the other, as in Forms. Click an underlined address or
+  procedure to navigate. The context menu offers Open in new tab, Edit
+  declaration (procedure signature or name, or a global variable where no
+  procedure starts), Edit comment, Edit label, Copy and Text encoding. Comments
+  appear in the listing at once, and in decompiled code after a restart.
+  Structured code keeps its labels until the analysis is restarted. Generated
+  C files are syntax colored.
+- **Find results** works like the Forms search window for every search: text
+  or hex bytes, byte patterns, **Find strings...** (character size, string kind,
+  minimum length and search areas such as `.rdata, [00401000-00401FFF]`; recent
+  areas are remembered), **Find all procedures**, **Show unscanned fragments**
+  and **Find what points here**. Rows show program, address, type and details,
+  colored by code/data classification. Select several rows (Ctrl/Shift+click)
+  and use the context menu to view them as code, strings or data, mark
+  procedure entries, mark a type, mark strings, or find what points to them.
+  Enter opens an address in the Memory View and a procedure in its code view.
+- Resource documents preview what the engine can decode: images, manifests
+  and text, string and message tables, version information, icon groups,
+  accelerators, menus and dialogs. The Hex tab shows the bytes, and **Save
+  as...** writes the resource to a file. Click an Imports column header to sort
+  by it; click again to reverse. Ordinal imports show the name the dynamic
+  linker resolves.
 - Expand programs in **Project** to browse segments and nested resource groups.
   Double-click an item or press Enter to open it; use **Load more resources**
   in the tree to append further pages. Imports open an address/module/name
@@ -227,18 +258,25 @@ Tools:
 - `reko_save_project`, `reko_list_imports`
 - `reko_list_formats`, `reko_open_raw`
 - `reko_get_state`, `reko_get_changes`
-- `reko_scan`, `reko_decompile`, `reko_get_job`, `reko_cancel_job`
+- `reko_scan`, `reko_next_phase`, `reko_decompile`, `reko_restart_analysis`, `reko_get_job`, `reko_cancel_job`
+- `reko_code_view`, `reko_read_code_view`, `reko_locate_in_code_view`, `reko_sync_code_view`
+- `reko_read_procedure_code`, `reko_read_globals_code`, `reko_read_listing`, `reko_read_control_flow_graph`
+- `reko_get_declaration`, `reko_set_declaration`, `reko_set_comment`, `reko_set_block_label`
 - `reko_list_procedures`, `reko_get_procedure`, `reko_rename_procedure`
 - `reko_edit_procedure_signature`, `reko_set_analysis_options`
 - `reko_list_outputs`, `reko_read_output`
 - `reko_memory_map`, `reko_read_memory`, `reko_search_memory`, `reko_read_disassembly`
-- `reko_call_graph`, `reko_list_resources`, `reko_read_resource`
+- `reko_call_graph`, `reko_list_resources`, `reko_read_resource`, `reko_preview_resource`
+- `reko_mark_procedures`, `reko_mark_types`, `reko_mark_strings`
 
 Scanning and decompilation return jobs immediately. Poll `reko_get_job` until
 its state is `Completed`, `Failed`, or `Cancelled`. After a successful scan,
-procedure pages are available; source and generated outputs require completed
-decompilation. Call `reko_decompile` to finish a scanned session or to run the
-entire pipeline on a new session. Follow `nextOffset` when reading pages.
+procedure pages, styled procedure code, listings and control flow graphs are
+available; `reko_get_procedure` and generated outputs require completed
+decompilation. Call `reko_next_phase` to run one Windows Forms phase,
+`reko_decompile` to finish the remaining phases, and `reko_restart_analysis` to
+start over while keeping user edits. `reko_search_memory` with mode
+`Unscanned` lists unscanned fragments. Follow `nextOffset` when reading pages.
 
 ## Independently attached clients
 

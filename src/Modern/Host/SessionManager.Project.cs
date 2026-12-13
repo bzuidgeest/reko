@@ -341,6 +341,7 @@ public sealed partial class SessionManager
         var engine = session.Info.AnalysisStage switch
         {
             AnalysisStage.Completed => EnsureAnalyzed(session),
+            AnalysisStage.Analyzed => EnsureFlowed(session),
             AnalysisStage.Scanned => EnsureScanned(session),
             _ => EnsureEngine(session)
         };
@@ -502,6 +503,7 @@ public sealed partial class SessionManager
     private Decompiler EnsureCurrentStage(Session session) => session.Info.AnalysisStage switch
     {
         AnalysisStage.Completed => EnsureAnalyzed(session),
+        AnalysisStage.Analyzed => EnsureFlowed(session),
         AnalysisStage.Scanned => EnsureScanned(session),
         _ => EnsureEngine(session)
     };
@@ -666,38 +668,6 @@ public sealed partial class SessionManager
         }).ToArray();
         var next = request.Offset + items.Length;
         lock (gate) return new GlobalsPage(items, globals.Length, next < globals.Length ? next : null, session.Info.Revision);
-    });
-
-    public Task<SearchPage> FindReferencesAsync(ReferencesRequest request) => OnEngine(() =>
-    {
-        ValidateRange(request.Offset, request.Count, 200);
-        var session = FindSession(request.SessionId);
-        lock (gate) CheckRevision(session, request.ExpectedRevision);
-        var engine = EnsureCurrentStage(session);
-        var program = FindProgram(session, engine, request.ProgramId);
-        var target = ParseAddress(program, request.Address);
-        if (!program.TryCreateImageReader(program.Architecture, program.SegmentMap.BaseAddress, out var reader))
-            throw new RequestException("UnsupportedMemory", "Cannot read this program's image to find references.");
-        var hits = program.Architecture.CreatePointerScanner(program.SegmentMap, reader, [target], PointerScannerFlags.All)
-            .Distinct().Take(10000).ToArray();
-        if (request.Offset > hits.Length)
-            throw new RequestException("InvalidRange", "The offset exceeds the reference count.");
-        var items = hits.Skip(request.Offset).Take(request.Count).Select(hit =>
-        {
-            string preview;
-            try
-            {
-                preview = string.Join("; ", program.CreateDisassembler(program.Architecture, hit).Take(4)
-                    .Select(instruction => instruction.ToString().Replace('\t', ' ')));
-            }
-            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IndexOutOfRangeException)
-            {
-                preview = "<invalid>";
-            }
-            return new SearchHit(hit.ToString(), preview);
-        }).ToArray();
-        var next = request.Offset + items.Length;
-        lock (gate) return new SearchPage(items, hits.Length, next < hits.Length ? next : null, session.Info.Revision);
     });
 
     public Task<SymbolList> LoadSymbolsAsync(SymbolsRequest request) => OnEngine(() =>

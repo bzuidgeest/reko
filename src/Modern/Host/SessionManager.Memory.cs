@@ -54,11 +54,12 @@ public sealed partial class SessionManager
             ApplyEdit(session, program(edit.ProgramId), engine, edit);
     }
 
-    private static Address ProcedureAddress(Session session, Reko.Core.Program program, Guid? id)
+    // Edits promoted to the initial stage by a restart may refer to procedures the new scan has not found yet.
+    private static Address ProcedureAddress(Session session, Reko.Core.Program program, StagedEdit edit)
     {
-        var info = session.Procedures.FirstOrDefault(procedure => procedure.Id == id)
+        var address = session.Procedures.FirstOrDefault(procedure => procedure.Id == edit.ProcedureId)?.Address ?? edit.Address
             ?? throw new RequestException("InputChanged", "An edited procedure is no longer present.");
-        return ParseAddress(program, info.Address);
+        return ParseAddress(program, address);
     }
 
     private static void ApplyEdit(Session session, Reko.Core.Program program, Decompiler? engine, StagedEdit edit)
@@ -66,12 +67,13 @@ public sealed partial class SessionManager
         switch (edit.Kind)
         {
         case "procedure":
-            ApplyProcedureEdit(program, ProcedureAddress(session, program, edit.ProcedureId), edit.Procedure!);
+            ApplyProcedureEdit(program, ProcedureAddress(session, program, edit), edit.Procedure!);
             break;
         case "debugTrace":
-            var traced = ProcedureAddress(session, program, edit.ProcedureId);
+            var traced = ProcedureAddress(session, program, edit);
             var name = program.Procedures.TryGetValue(traced, out var procedure) ? procedure.Name
-                : session.Procedures.First(item => item.Id == edit.ProcedureId).Name;
+                : session.Procedures.FirstOrDefault(item => item.Id == edit.ProcedureId)?.Name
+                ?? program.NamingPolicy.ProcedureName(traced);
             if (edit.Flag) program.User.DebugTraceProcedures.Add(name);
             else program.User.DebugTraceProcedures.Remove(name);
             break;
@@ -112,7 +114,8 @@ public sealed partial class SessionManager
             program.User.TextEncoding = edit.Text is null ? null : Encoding.GetEncoding(edit.Text);
             break;
         default:
-            throw new InvalidDataException($"Unknown saved edit: {edit.Kind}.");
+            ApplyCodeEdit(session, program, engine, edit);
+            break;
         }
     }
 
@@ -158,7 +161,11 @@ public sealed partial class SessionManager
     }
 
     // Applies an edit to the live engine and records it; on failure the engine is rebuilt from persisted state.
-    private SessionInfo CommitStagedEdit(Session session, StagedEdit edit, string kind, Action apply)
+    private SessionInfo CommitStagedEdit(Session session, StagedEdit edit, string kind, Action apply) =>
+        CommitStagedEdits(session, [edit], kind, apply);
+
+    // Several edits share one revision, as Forms applies a command to every selected search result.
+    private SessionInfo CommitStagedEdits(Session session, IReadOnlyList<StagedEdit> edits, string kind, Action apply)
     {
         lock (gate)
         {
@@ -170,13 +177,13 @@ public sealed partial class SessionManager
                 apply();
                 if (session.Listener.HasErrors)
                     throw new RequestException("AnalysisFailed", "The engine reported errors while applying the edit.");
-                session.StagedEdits.Add(edit);
+                session.StagedEdits.AddRange(edits);
                 Commit(session, kind);
                 return session.Info;
             }
             catch
             {
-                session.StagedEdits.Remove(edit);
+                foreach (var edit in edits) session.StagedEdits.Remove(edit);
                 session.Procedures = procedures;
                 session.Outputs = outputs;
                 session.ProcedureSignatures = signatures;
@@ -184,8 +191,8 @@ public sealed partial class SessionManager
                 session.Services?.Dispose();
                 session.Services = null;
                 session.Engine = null;
-                session.Scanned = false;
-                session.Analyzed = false;
+                session.CodeLayouts.Clear();
+                session.Scanned = session.Flowed = session.Analyzed = false;
                 session.Listener = new EngineListener();
                 throw;
             }
@@ -306,8 +313,8 @@ public sealed partial class SessionManager
         lock (gate) CheckRevision(session, request.ExpectedRevision);
         RequireIdle(session);
         var stage = session.Info.AnalysisStage;
-        if (stage == AnalysisStage.Completed)
-            throw new RequestException("AnalysisCompleted", "Mark procedures before finishing decompilation; restarting analysis is not available.");
+        if (stage >= AnalysisStage.Analyzed)
+            throw new RequestException("AnalysisCompleted", "Mark procedures before data flow analysis, or restart the analysis first.");
         var engine = EnsureCurrentStage(session);
         var program = FindProgram(session, engine, request.ProgramId);
         var address = ParseMappedAddress(program, request.Address);
@@ -571,40 +578,5 @@ public sealed partial class SessionManager
         return new InstructionInfo(instruction.Address.ToString(), bytes, string.Concat(renderer.Parts.Select(part => part.Text)),
             renderer.Parts, program.Procedures.TryGetValue(instruction.Address, out var procedure) ? procedure.Name : null,
             instruction.InstructionClass.HasFlag(InstrClass.Call));
-    }
-
-    // Forms' Find selected pattern search, with hit addresses computed per segment.
-    private static SearchPage SearchPattern(Session session, Reko.Core.Program program, SearchRequest request)
-    {
-        Reko.Core.Dfa.Automaton? automaton;
-        try { automaton = Reko.Core.Dfa.Automaton.CreateFromPattern(request.Query); }
-        catch (Exception exception) when (exception is FormatException or InvalidOperationException or ArgumentException or NotSupportedException)
-        {
-            throw new RequestException("InvalidQuery", $"Invalid byte pattern: {exception.Message}");
-        }
-        if (automaton is null)
-            throw new RequestException("InvalidQuery", "Invalid byte pattern; use hexadecimal bytes, ? wildcards, *, + and alternatives.");
-        var hits = new List<SearchHit>();
-        long scanned = 0;
-        foreach (var segment in program.SegmentMap.Segments.Values)
-        {
-            if (segment.MemoryArea is not ByteMemoryArea memory || segment.ContentSize == 0) continue;
-            var start = (int) (segment.Address - memory.BaseAddress);
-            var end = (int) Math.Min(memory.Bytes.Length, start + (long) segment.ContentSize);
-            if (start < 0 || start >= end) continue;
-            scanned += end - start;
-            if (scanned > 64 * 1024 * 1024)
-                throw new RequestException("SearchLimitExceeded", "Search is limited to 64 MiB of mapped bytes per request.");
-            foreach (var offset in automaton.GetMatches(memory.Bytes, start, end))
-            {
-                var address = memory.BaseAddress + offset;
-                hits.Add(new(address.ToString(), Convert.ToHexString(memory.Bytes.AsSpan(offset, Math.Min(16, end - offset)))));
-                if (hits.Count > 10000)
-                    throw new RequestException("SearchLimitExceeded", "Search matched more than 10000 locations.");
-            }
-        }
-        var items = hits.Skip(request.Offset).Take(request.Count).ToArray();
-        var next = request.Offset + items.Length;
-        return new SearchPage(items, hits.Count, next < hits.Count ? next : null, session.Info.Revision);
     }
 }

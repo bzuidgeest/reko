@@ -16,7 +16,8 @@ public sealed partial class SessionManager
             return new(InstanceId, sequence, sessions.Values.OrderBy(session => session.Info.Id).Select(session =>
                 new SessionSnapshot(session.Info, session.Job is null ? null :
                     new JobStatus(session.Job.Id, session.Job.State, session.Job.Stage, session.Job.Error),
-                    session.Procedures.Length, session.Outputs.Values.Select(output => output.Info).ToArray())).ToArray());
+                    session.Info.AnalysisStage < AnalysisStage.Scanned ? 0 : session.Procedures.Length,
+                    session.Outputs.Values.Select(output => output.Info).ToArray())).ToArray());
     }
 
     public async Task<ChangeBatch> GetChangesAsync(ChangeRequest request, CancellationToken cancellation)

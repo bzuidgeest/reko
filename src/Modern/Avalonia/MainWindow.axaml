@@ -14,6 +14,7 @@
     <KeyBinding Gesture="Ctrl+M" Command="{Binding MemoryCommand}" />
     <KeyBinding Gesture="Ctrl+R" Command="{Binding RefreshCommand}" />
     <KeyBinding Gesture="F5" Command="{Binding DecompileCommand}" />
+    <KeyBinding Gesture="F10" Command="{Binding NextPhaseCommand}" />
     <KeyBinding Gesture="F8" Command="{Binding NextSearchResultCommand}" />
     <KeyBinding Gesture="Shift+F8" Command="{Binding PreviousSearchResultCommand}" />
   </Window.KeyBindings>
@@ -46,13 +47,16 @@
         <MenuItem Header="P_roperties" Command="{Binding ProjectPropertiesCommand}" InputGesture="Alt+Enter" />
       </MenuItem>
       <MenuItem Header="_View">
-        <MenuItem Header="Procedure _source" Command="{Binding OpenProcedureCommand}" />
+        <MenuItem Header="Procedure _code" Command="{Binding OpenProcedureCommand}" />
         <MenuItem Header="_Disassembly" Command="{Binding DisassemblyCommand}" />
         <MenuItem Header="_Memory View" Command="{Binding MemoryCommand}" InputGesture="Ctrl+M" />
         <MenuItem Header="_Imports" Command="{Binding OpenImportsCommand}" />
         <MenuItem Header="_Find results" Command="{Binding ShowSearchCommand}" InputGesture="Ctrl+F" />
         <MenuItem Header="_Call graph" Command="{Binding LoadCallGraphCommand}" />
         <MenuItem Header="_Resources" Command="{Binding LoadResourcesCommand}" />
+        <MenuItem Header="Find all _procedures" Command="{Binding FindAllProceduresCommand}" />
+        <MenuItem Header="Find _strings..." Command="{Binding FindStringsCommand}" />
+        <MenuItem Header="Show _unscanned fragments" Command="{Binding ShowUnscannedCommand}" />
         <Separator />
         <MenuItem Header="_Project" Command="{Binding ShowToolCommand}" CommandParameter="Project" />
         <MenuItem Header="Pro_cedures" Command="{Binding ShowToolCommand}" CommandParameter="Procedures" />
@@ -61,8 +65,10 @@
         <MenuItem Header="C_onsole" Command="{Binding ShowToolCommand}" CommandParameter="Output" />
       </MenuItem>
       <MenuItem Header="_Actions">
-        <MenuItem Header="_Scan binaries" Command="{Binding ScanCommand}" />
-        <MenuItem Header="_Decompile" Command="{Binding DecompileCommand}" InputGesture="F5" />
+        <MenuItem Header="_Restart" Command="{Binding RestartCommand}" />
+        <MenuItem Header="{Binding NextPhaseText}" Command="{Binding NextPhaseCommand}" InputGesture="F10" />
+        <MenuItem Header="Finish _Decompilation" Command="{Binding DecompileCommand}" InputGesture="F5" />
+        <Separator />
         <MenuItem Header="_Cancel analysis" Command="{Binding CancelCommand}" />
       </MenuItem>
       <MenuItem Header="_Tools">
@@ -94,12 +100,13 @@
       <StackPanel Orientation="Horizontal" Spacing="8">
         <Button Classes="compact" Content="Open..." Command="{Binding OpenCommand}" />
         <Button Classes="compact" Content="Save" Command="{Binding SaveProjectCommand}" />
-        <Button Classes="compact" Content="Scan" Command="{Binding ScanCommand}" />
-        <Button Classes="compact" Content="Decompile" Command="{Binding DecompileCommand}" />
+        <Button Classes="compact" Content="Restart" Command="{Binding RestartCommand}" ToolTip.Tip="Restart the analysis, keeping user edits" />
+        <Button Classes="compact" Content="Next phase" Command="{Binding NextPhaseCommand}" ToolTip.Tip="{Binding NextPhaseText}" />
+        <Button Classes="compact" Content="Finish" Command="{Binding DecompileCommand}" ToolTip.Tip="Finish decompilation (F5)" />
         <Button Classes="compact" Content="Cancel" Command="{Binding CancelCommand}" />
         <Separator />
         <Button Classes="compact" Content="Memory View" Command="{Binding MemoryCommand}" />
-        <Button Classes="compact" Content="Source" Command="{Binding OpenProcedureCommand}" />
+        <Button Classes="compact" Content="Code" Command="{Binding OpenProcedureCommand}" />
         <Button Classes="compact" Content="Find..." Command="{Binding ShowSearchCommand}" />
         <TextBlock Text="{Binding SelectedSession.InputPath}" VerticalAlignment="Center" Margin="12,0" Opacity="0.6"
                    MaxWidth="500" TextTrimming="CharacterEllipsis" />
@@ -107,9 +114,10 @@
     </Border>
     <DockControl Grid.Row="2" Layout="{Binding Layout}" />
     <Border Grid.Row="3" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}" Padding="10,6">
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" />
-        <ProgressBar Grid.Column="1" Width="150" Height="5" IsIndeterminate="True" IsVisible="{Binding IsBusy}" />
+        <TextBlock Grid.Column="1" Text="{Binding PhaseText}" Margin="12,0" Opacity="0.75" AutomationProperties.Name="Analysis phase" />
+        <ProgressBar Grid.Column="2" Width="150" Height="5" IsIndeterminate="True" IsVisible="{Binding IsBusy}" />
       </Grid>
     </Border>
   </Grid>

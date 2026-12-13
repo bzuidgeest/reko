@@ -19,6 +19,7 @@
 #endregion
 
 using Reko.Core;
+using Reko.Scanning;
 using Reko.Core.Loading;
 using Reko.Core.Services;
 using Reko.Gui.Services;

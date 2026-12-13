@@ -46,7 +46,6 @@ namespace Reko.UserInterfaces.WindowsForms.Forms
         private Program program;
         private Address? address;
 
-        private bool editProcedure;
 
         public DeclarationFormInteractor(IServiceProvider services)
         {
@@ -65,11 +64,7 @@ namespace Reko.UserInterfaces.WindowsForms.Forms
 
         private string LabelText()
         {
-            var addrStr = (address is null) ? "<null>" : address.ToString();
-            var titleStr = editProcedure ? 
-                "Enter procedure declaration at the address" : 
-                "Enter procedure or global variable declaration at the address";
-            return titleStr + " " + addrStr;
+            return address is null ? "<null>" : UserDeclarations.Hint(program, address.Value);
         }
 
         private async void text_KeyDown(object sender, Gui.Controls.KeyEventArgs e)
@@ -89,7 +84,6 @@ namespace Reko.UserInterfaces.WindowsForms.Forms
         {
             this.program = program;
             this.address = address;
-            this.editProcedure = program.Procedures.ContainsKey(address);
             CreateDeclarationForm();
             declarationForm.HintText = LabelText();
             declarationForm.TextBox.Text = GetDeclarationText();
@@ -100,39 +94,7 @@ namespace Reko.UserInterfaces.WindowsForms.Forms
         {
             if (address is null)
                 return null;
-            Address addr = address.Value;
-            if (program.User.Procedures.TryGetValue(addr, out var uProc))
-            {
-                if (!string.IsNullOrEmpty(uProc.CSignature))
-                    return uProc.CSignature;
-            }
-            Procedure proc;
-            if (program.Procedures.TryGetValue(addr, out proc))
-            {
-                return proc.Name;
-            }
-            ImageMapItem item;
-            if (program.ImageMap.TryFindItemExact(addr, out item) &&
-                item.DataType is not UnknownType)
-            {
-                return RenderGlobalDeclaration(item.DataType, item.Name ?? "<unnamed>");
-            }
-            return null;
-        }
-
-        /// <summary>
-        /// Convert a declaration to its C string representation.
-        /// </summary>
-        /// <param name="dataType"></param>
-        /// <param name="name"></param>
-        /// <returns></returns>
-        private string RenderGlobalDeclaration(DataType dataType, string name)
-        {
-            var sw = new StringWriter();
-            var tf = new TextFormatter(sw);
-            var tyreffo = new CTypeReferenceFormatter(program.Platform, tf);
-            tyreffo.WriteDeclaration(dataType, name);
-            return sw.ToString();
+            return UserDeclarations.GetDeclaration(program, address.Value);
         }
 
         public void HideControls()
@@ -164,101 +126,23 @@ namespace Reko.UserInterfaces.WindowsForms.Forms
 
         private void EnableControls()
         {
-            ProcedureBase_v1 sProc;
-            GlobalDataItem_v2 global;
-            var procText = declarationForm.TextBox.Text;
-            if (TryParseSignature(procText, out sProc))
-            {
-                declarationForm.TextBox.ForeColor = SystemColors.ControlText;
-                return;
-            }
-            if (!editProcedure && TryParseGlobal(procText, out global))
-            {
-                declarationForm.TextBox.ForeColor = SystemColors.ControlText;
-                return;
-            }
-            // If parser failed, perhaps it's simply a valid name? 
-            if (UserSignatureBuilder.IsValidCIdentifier(procText))
-            {
-                declarationForm.TextBox.ForeColor = SystemColors.ControlText;
-                return;
-            }
-            // Not valid name either, die.
-            declarationForm.TextBox.ForeColor = Color.Red;
-        }
-
-        private bool TryParseSignature(string txtSignature, out ProcedureBase_v1 sProc)
-        {
-            sProc = null;
-            if (program is null || program.Platform is null)
-            {
-                return false;
-            }
-
-            // Attempt to parse the signature.
-            var usb = new UserSignatureBuilder(program);
-            sProc = usb.ParseFunctionDeclaration(txtSignature);
-            return sProc is not null;
-        }
-
-        private bool TryParseGlobal(string txtGlobal, out GlobalDataItem_v2 global)
-        {
-            global = null;
-            if (program is null || program.Platform is null)
-            {
-                return false;
-            }
-
-            // Attempt to parse the global declaration.
-            var usb = new UserSignatureBuilder(program);
-            global = usb.ParseGlobalDeclaration(txtGlobal);
-            return global is not null;
+            var valid = program is not null && program.Platform is not null && address is not null &&
+                UserDeclarations.Parse(program, address.Value, declarationForm.TextBox.Text).Kind != DeclarationKind.Invalid;
+            declarationForm.TextBox.ForeColor = valid ? SystemColors.ControlText : Color.Red;
         }
 
         private async ValueTask ModifyDeclaration()
         {
-            if (address is null)
+            if (address is null || program?.Platform is null)
                 return;
             Address addr = address.Value;
-            var declText = declarationForm.TextBox.Text.Trim();
-            if (!program.Procedures.TryGetValue(addr, out Procedure proc))
-                proc = null;
-            string procName = null;
-            string CSignature = null;
-            if (TryParseSignature(declText, out var sProc))
+            var declaration = UserDeclarations.Parse(program, addr, declarationForm.TextBox.Text);
+            if (declaration.Kind == DeclarationKind.Invalid)
+                return;
+            if (UserDeclarations.Apply(program, addr, declaration))
             {
-                procName = sProc.Name;
-                CSignature = declText;
-            }
-            else if (UserSignatureBuilder.IsValidCIdentifier(declText) &&
-                    (proc is null || proc.Name != declText))
-            {
-                procName = declText;
-            }
-            else if (!editProcedure && TryParseGlobal(declText, out var parsedGlobal))
-            {
-                program.User.Procedures.Remove(addr);
-                program.ModifyUserGlobal(
-                    program.Architecture,
-                    addr,
-                    parsedGlobal.DataType, 
-                    parsedGlobal.Name
-                );
-            }
-
-            if (procName is not null)
-            {
-                program.RemoveUserGlobal(addr);
-                var up = program.EnsureUserProcedure(addr, procName);
-                if (CSignature is not null)
-                    up.CSignature = CSignature;
-                if (proc is not null)
-                    proc.Name = procName;
-                else
-                {
-                    var pAddr = new ProgramAddress(program, addr);
-                    await services.RequireService<ICommandFactory>().MarkProcedure(pAddr).DoAsync();
-                }
+                var pAddr = new ProgramAddress(program, addr);
+                await services.RequireService<ICommandFactory>().MarkProcedure(pAddr).DoAsync();
             }
         }
     }

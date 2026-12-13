@@ -26,6 +26,7 @@ public sealed partial class SessionManager : IAsyncDisposable
         public Decompiler? Engine;
         public bool Analyzed;
         public bool Scanned;
+        public bool Flowed;
         public ProjectInputEdit[] ProjectEdits = [];
         public Dictionary<Guid, ProgramPropertyEdit> ProgramPropertyEdits = [];
         public Dictionary<Guid, RegisterValue[]> ProcedureAssumptions = [];
@@ -40,23 +41,25 @@ public sealed partial class SessionManager : IAsyncDisposable
         public Job? Job;
         public ProcedureInfo[] Procedures = [];
         public Dictionary<Guid, (OutputInfo Info, string Text)> Outputs = [];
+        // Code view layouts of the current engine and revision; only the engine worker uses them.
+        public Dictionary<string, CodeLayout> CodeLayouts = [];
     }
 
     private sealed record ProjectInputEdit(ProjectInputKind Kind, string Path, bool Add);
     // A user edit replayed at the analysis stage at which it was made, so rebuilt engines match the original.
     private sealed record StagedEdit(AnalysisStage Stage, string Kind, Guid ProgramId, string? Address = null,
         Guid? ProcedureId = null, string? Text = null, string? EndAddress = null, bool Flag = false,
-        RegisterValue[]? Values = null, ProcedureUserEdit? Procedure = null);
+        RegisterValue[]? Values = null, ProcedureUserEdit? Procedure = null, string? Block = null);
     private sealed record ProcedureUserEdit(string Name, string? Signature, bool Decompile, bool Allocator, bool Terminates,
         bool IsAlloca, string? VarargsParser);
     private sealed record ProgramPropertyEdit(string Platform, string? OutputFilePolicy, string[] Heuristics,
         bool OnLoadScriptEnabled, string? OnLoadScript);
 
-    private sealed class Job(Guid id, Session session, bool scanOnly = false)
+    private sealed class Job(Guid id, Session session, AnalysisStage target = AnalysisStage.Completed)
     {
         public readonly Guid Id = id;
         public readonly Session Session = session;
-        public readonly bool ScanOnly = scanOnly;
+        public readonly AnalysisStage Target = target;
         public readonly CancellationTokenSource Cancellation = new();
         public JobState State = JobState.Queued;
         public string Stage = "Queued";
@@ -141,25 +144,35 @@ public sealed partial class SessionManager : IAsyncDisposable
         return completion.Task;
     }
 
-    public JobInfo Start(Guid sessionId) => Start(sessionId, scanOnly: false);
-    public JobInfo StartScan(Guid sessionId) => Start(sessionId, scanOnly: true);
+    public JobInfo Start(Guid sessionId) => Start(sessionId, AnalysisStage.Completed);
+    public JobInfo StartScan(Guid sessionId) => Start(sessionId, AnalysisStage.Scanned);
 
-    private JobInfo Start(Guid sessionId, bool scanOnly)
+    // Runs the next Windows Forms phase: scanning, data flow analysis, or type reconstruction and structuring.
+    public JobInfo StartNextPhase(Guid sessionId)
+    {
+        var stage = FindSession(sessionId).Info.AnalysisStage;
+        if (stage == AnalysisStage.Completed)
+            throw new RequestException("AlreadyStarted", "Decompilation has already finished. Restart the analysis to run it again.");
+        return Start(sessionId, stage + 1);
+    }
+
+    private JobInfo Start(Guid sessionId, AnalysisStage target)
     {
         var session = FindSession(sessionId);
         lock (gate)
         {
             if (stopping || worker.IsFaulted)
                 throw new RequestException("HostStopping", "The host is shutting down.");
-            if (scanOnly && (session.Info.AnalysisStage != AnalysisStage.Initial || session.Job is not null))
-                throw new RequestException("AlreadyStarted", "Scanning has already started for this session.");
-            if (!scanOnly && session.Job is not null
-                && !(session.Info.AnalysisStage == AnalysisStage.Scanned && session.Job.State == JobState.Completed))
-                throw new RequestException("AlreadyStarted", "This session already has an analysis job. Open a new session to retry.");
+            if (session.Job is { State: JobState.Queued or JobState.Running })
+                throw new RequestException("AlreadyStarted", "An analysis job is already running for this session.");
+            if (session.Job is { State: not JobState.Completed })
+                throw new RequestException("AlreadyStarted", "The last analysis job did not complete. Restart the analysis to retry.");
+            if (target <= session.Info.AnalysisStage)
+                throw new RequestException("AlreadyStarted", $"The analysis has already reached the {session.Info.AnalysisStage} phase.");
             var oldJob = session.Job;
             if (oldJob is not null)
                 oldJob.FrozenSnapshot = Snapshot(oldJob);
-            var job = new Job(Guid.NewGuid(), session, scanOnly);
+            var job = new Job(Guid.NewGuid(), session, target);
             var previous = session.Info;
             session.Job = job;
             session.Info = session.Info with { JobId = job.Id };
@@ -324,9 +337,14 @@ public sealed partial class SessionManager : IAsyncDisposable
                 operations.Add(("Applying scan edits", () =>
                     ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Scanned)));
             }
-            if (!job.ScanOnly)
+            if (job.Target >= AnalysisStage.Analyzed && !session.Flowed)
             {
                 operations.Add(("Analyzing data flow", engine.AnalyzeDataFlow));
+                operations.Add(("Applying data flow edits", () =>
+                    ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Analyzed)));
+            }
+            if (job.Target == AnalysisStage.Completed)
+            {
                 operations.Add(("Reconstructing types", engine.ReconstructTypes));
                 operations.Add(("Structuring code", engine.StructureProgram));
                 operations.Add(("Writing output", engine.WriteDecompilerProducts));
@@ -341,7 +359,7 @@ public sealed partial class SessionManager : IAsyncDisposable
                     throw new RequestException("AnalysisFailed", $"The engine reported errors during {name}.");
             }
             job.Cancellation.Token.ThrowIfCancellationRequested();
-            var (procedures, outputs) = job.ScanOnly
+            var (procedures, outputs) = job.Target != AnalysisStage.Completed
                 ? (CaptureProcedures(session, engine), new Dictionary<Guid, (OutputInfo Info, string Text)>())
                 : CaptureProducts(session, engine);
             job.Cancellation.Token.ThrowIfCancellationRequested();
@@ -350,21 +368,22 @@ public sealed partial class SessionManager : IAsyncDisposable
                 var previousProcedures = session.Procedures;
                 var previousOutputs = session.Outputs;
                 var previousInfo = session.Info;
+                var previousFlags = (session.Scanned, session.Flowed, session.Analyzed);
                 session.Scanned = true;
-                session.Analyzed = !job.ScanOnly;
+                session.Flowed = job.Target >= AnalysisStage.Analyzed;
+                session.Analyzed = job.Target == AnalysisStage.Completed;
                 session.Procedures = procedures;
                 session.Outputs = outputs;
-                session.Info = session.Info with { AnalysisStage = job.ScanOnly ? AnalysisStage.Scanned : AnalysisStage.Completed };
+                session.Info = session.Info with { AnalysisStage = job.Target };
                 job.State = JobState.Completed;
-                job.Stage = job.ScanOnly ? "Scanned" : "Completed";
+                job.Stage = job.Target.ToString();
                 try { Commit(session, "JobCompleted"); }
                 catch
                 {
                     session.Procedures = previousProcedures;
                     session.Outputs = previousOutputs;
                     session.Info = previousInfo;
-                    session.Scanned = false;
-                    session.Analyzed = false;
+                    (session.Scanned, session.Flowed, session.Analyzed) = previousFlags;
                     job.State = JobState.Running;
                     job.Stage = "Persistence failed";
                     throw;
@@ -400,7 +419,7 @@ public sealed partial class SessionManager : IAsyncDisposable
     }
     private static void RequireScanned(Session session)
     {
-        if (session.Info.AnalysisStage is not (AnalysisStage.Scanned or AnalysisStage.Completed))
+        if (session.Info.AnalysisStage < AnalysisStage.Scanned)
             throw new RequestException("NotReady", "Scanning must complete successfully before reading procedures.");
     }
     private static void ValidateRange(int offset, int count, int maximum)

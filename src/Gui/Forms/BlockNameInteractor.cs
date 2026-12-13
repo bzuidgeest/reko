@@ -62,10 +62,7 @@ namespace Reko.Gui.Forms
 
         private bool IsNameAcceptable(string newName)
         {
-            return proc.ControlGraph.Blocks.Any(b =>
-                b != block &&
-                b.Id != newName &&
-                (b.UserLabel is null || b.UserLabel != newName));
+            return UserDeclarations.IsBlockLabelAcceptable(block, newName);
         }
     }
 }

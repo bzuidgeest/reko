@@ -231,7 +231,7 @@ public sealed partial class MainViewModel
             await ApplyStateAsync(await client.GetStateAsync(token));
             Status = $"Marked a procedure at {Start()}.";
             AppendActivity(Status);
-        }, () => Latest(document).AnalysisStage != AnalysisStage.Completed);
+        }, () => Latest(document).AnalysisStage < AnalysisStage.Analyzed);
         document.EditProcedureCommand = Selected(async () =>
         {
             var procedure = await FindProcedureAtAsync(Latest(document), program, Start())
@@ -252,14 +252,10 @@ public sealed partial class MainViewModel
                 string.Join(" ", bytes.Select(value => value.ToString("X2"))));
             if (string.IsNullOrWhiteSpace(pattern)) return;
             SelectedProgram = program;
-            var session = Latest(document);
-            SearchHits.Clear();
-            referenceTarget = null;
-            var page = await client.SearchMemoryAsync(new(session.Id, program.Id, pattern, Mode: SearchMode.Pattern, ExpectedRevision: session.Revision), token);
-            foreach (var hit in page.Items) SearchHits.Add(hit);
-            searchOffset = null;
-            Status = $"Pattern found {page.Total} location(s).";
-            factory.ShowTool("Search");
+            var query = pattern.Trim();
+            await StartSearchAsync($"Pattern {query}", SearchView.Data, (session, target) => (offset, view) =>
+                client.SearchMemoryAsync(new(session.Id, target.Id, query, offset, ExpectedRevision: session.Revision,
+                    Mode: SearchMode.Pattern, View: view), token));
         });
         document.TextEncodingCommand = Command(async () =>
         {

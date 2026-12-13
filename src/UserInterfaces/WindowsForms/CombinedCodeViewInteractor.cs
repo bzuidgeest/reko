@@ -528,8 +528,7 @@ namespace Reko.UserInterfaces.WindowsForms
             { 
                 if (await uiSvc.ShowModalDialog(dlg) == Gui.Services.DialogResult.OK)
                 {
-                    block.UserLabel = dlg.BlockName.Text;
-                    program.User.BlockLabels[block.Id] = block.UserLabel;
+                    UserDeclarations.SetBlockLabel(program, block, dlg.BlockName.Text);
                  
                     //$TODO: notify the world.
                     ProgramChanged();

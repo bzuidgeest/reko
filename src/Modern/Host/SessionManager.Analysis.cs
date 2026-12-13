@@ -308,6 +308,7 @@ public sealed partial class SessionManager
         engine.ScanPrograms();
         ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Scanned);
         engine.AnalyzeDataFlow();
+        ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Analyzed);
         engine.ReconstructTypes();
         engine.StructureProgram();
         ApplyAssumptions(session, engine);
@@ -326,7 +327,21 @@ public sealed partial class SessionManager
             if (session.ProcedureSignatures.TryGetValue(info.Id, out var signature))
                 ApplySignature(program, procedure, userProcedure, signature);
         }
-        session.Analyzed = true;
+        session.Scanned = session.Flowed = session.Analyzed = true;
+        return engine;
+    }
+
+    private Decompiler EnsureFlowed(Session session)
+    {
+        var engine = EnsureScanned(session);
+        if (!session.Flowed)
+        {
+            engine.AnalyzeDataFlow();
+            if (session.Listener.HasErrors)
+                throw new RequestException("AnalysisFailed", "Rebuilding the saved data flow analysis failed. Cached results remain available.");
+            ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Analyzed);
+            session.Flowed = true;
+        }
         return engine;
     }
 
@@ -481,24 +496,6 @@ public sealed partial class SessionManager
             (ulong) length < remaining ? (address + length).ToString() : null, session.Info.Revision, rows, previous, labels);
     }
 
-    public Task<ImportPage> GetImportsAsync(ImportListRequest request) => OnEngine(() =>
-    {
-        ValidateRange(request.Offset, request.Count, 200);
-        var session = FindSession(request.SessionId);
-        lock (gate) CheckRevision(session, request.ExpectedRevision);
-        var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
-        var imports = program.ImportReferences.Values
-            .OrderBy(import => import.ReferenceAddress.ToLinear())
-            .Select(import => new ImportInfo(import.ReferenceAddress.ToString(), import.ModuleName,
-                import is OrdinalImportReference ordinal ? $"#{ordinal.Ordinal}" : import.EntryName))
-            .ToArray();
-        if (request.Offset > imports.Length)
-            throw new RequestException("InvalidRange", "The offset exceeds the import count.");
-        var items = imports.Skip(request.Offset).Take(request.Count).ToArray();
-        var next = request.Offset + items.Length;
-        return new ImportPage(items, imports.Length, next < imports.Length ? next : null, session.Info.Revision);
-    });
-
     public Task<DisassemblyPage> GetDisassemblyAsync(DisassemblyRequest request) => OnEngine(() =>
     {
         ValidateRange(0, request.Count, 200);
@@ -562,6 +559,7 @@ public sealed partial class SessionManager
         var oldUserName = user.Name;
         var oldProcedures = session.Procedures;
         var oldOutputs = session.Outputs;
+        var rename = new StagedEdit(AnalysisStage.Completed, "rename", info.ProgramId, info.Address, info.Id, Text: request.Name);
         try
         {
             procedure.Name = request.Name;
@@ -574,6 +572,7 @@ public sealed partial class SessionManager
             {
                 session.Procedures = procedures;
                 session.Outputs = outputs;
+                session.StagedEdits.Add(rename);
                 Commit(session, "ProcedureRenamed");
                 return session.Info;
             }
@@ -582,7 +581,7 @@ public sealed partial class SessionManager
         {
             procedure.Name = oldName;
             user.Name = oldUserName;
-            lock (gate) { session.Procedures = oldProcedures; session.Outputs = oldOutputs; }
+            lock (gate) { session.Procedures = oldProcedures; session.Outputs = oldOutputs; session.StagedEdits.Remove(rename); }
             throw;
         }
     });
@@ -609,6 +608,7 @@ public sealed partial class SessionManager
         var previousProcedures = session.Procedures;
         var previousOutputs = session.Outputs;
         var hadSavedSignature = session.ProcedureSignatures.TryGetValue(info.Id, out var savedSignature);
+        var signatureEdit = new StagedEdit(AnalysisStage.Completed, "signature", info.ProgramId, info.Address, info.Id, Text: request.Signature);
         try
         {
             ApplySignature(program, procedure, user, request.Signature);
@@ -624,6 +624,7 @@ public sealed partial class SessionManager
             {
                 session.Procedures = procedures;
                 session.Outputs = outputs;
+                session.StagedEdits.Add(signatureEdit);
                 Commit(session, "ProcedureSignatureChanged");
                 return session.Info;
             }
@@ -637,7 +638,7 @@ public sealed partial class SessionManager
                 session.ProcedureSignatures[info.Id] = savedSignature!;
             else
                 session.ProcedureSignatures.Remove(info.Id);
-            lock (gate) { session.Procedures = previousProcedures; session.Outputs = previousOutputs; }
+            lock (gate) { session.Procedures = previousProcedures; session.Outputs = previousOutputs; session.StagedEdits.Remove(signatureEdit); }
             throw;
         }
     });
@@ -653,75 +654,6 @@ public sealed partial class SessionManager
         user.CSignature = signature;
         user.Signature = serialized;
     }
-
-    public Task<SearchPage> SearchMemoryAsync(SearchRequest request) => OnEngine(() =>
-    {
-        ValidateRange(request.Offset, request.Count, 200);
-        if (string.IsNullOrEmpty(request.Query) || request.Query.Length > 256)
-            throw new RequestException("InvalidQuery", "Search text must contain between 1 and 256 characters.");
-        var session = FindSession(request.SessionId);
-        lock (gate) CheckRevision(session, request.ExpectedRevision);
-        var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
-        if (!Enum.IsDefined(request.Mode))
-            throw new RequestException("InvalidQuery", "Unknown search mode.");
-        if (request.Mode == SearchMode.Pattern)
-            return SearchPattern(session, program, request);
-        byte[] pattern;
-        if (request.Query.StartsWith("hex:", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                pattern = Convert.FromHexString(request.Query[4..].Replace(" ", "").Replace("-", ""));
-            }
-            catch (FormatException exception)
-            {
-                throw new RequestException("InvalidQuery", $"Hex searches require pairs of hexadecimal digits: {exception.Message}");
-            }
-        }
-        else
-        {
-            pattern = Encoding.UTF8.GetBytes(request.Query);
-        }
-        if (pattern.Length == 0 || pattern.Length > 256)
-            throw new RequestException("InvalidQuery", "The encoded search pattern must contain between 1 and 256 bytes.");
-        const long maximumScan = 64 * 1024 * 1024;
-        var areas = program.SegmentMap.Segments.Values
-            .Where(segment => segment.MemoryArea is ByteMemoryArea && segment.ContentSize > 0)
-            .Select(segment =>
-            {
-                var memory = (ByteMemoryArea)segment.MemoryArea!;
-                var offset = segment.Address.ToLinear() - memory.BaseAddress.ToLinear();
-                var length = offset >= (ulong)memory.Bytes.Length
-                    ? 0
-                    : (int)Math.Min((ulong)memory.Bytes.Length - offset, (ulong)segment.ContentSize);
-                return (Segment: segment, Memory: memory, Offset: checked((int)offset), Length: length);
-            })
-            .Where(area => area.Length > 0)
-            .ToArray();
-        if (areas.Sum(area => (long)area.Length) > maximumScan)
-            throw new RequestException("SearchLimitExceeded", $"Search is limited to {maximumScan} mapped bytes per request.");
-        var hits = new List<SearchHit>();
-        foreach (var area in areas)
-        {
-            var bytes = area.Memory.Bytes.AsSpan(area.Offset, area.Length);
-            var position = 0;
-            while (position <= bytes.Length - pattern.Length)
-            {
-                var match = bytes[position..].IndexOf(pattern);
-                if (match < 0)
-                    break;
-                position += match;
-                var address = area.Segment.Address + position;
-                hits.Add(new(address.ToString(), Convert.ToHexString(bytes.Slice(position, Math.Min(pattern.Length, 16)))));
-                if (hits.Count > 10000)
-                    throw new RequestException("SearchLimitExceeded", "Search matched more than 10000 locations.");
-                ++position;
-            }
-        }
-        var items = hits.Skip(request.Offset).Take(request.Count).ToArray();
-        var next = request.Offset + items.Length;
-        return new SearchPage(items, hits.Count, next < hits.Count ? next : null, session.Info.Revision);
-    });
 
     public Task<CallGraphPage> GetCallGraphAsync(CallGraphRequest request) => OnEngine(() =>
     {
@@ -792,11 +724,11 @@ public sealed partial class SessionManager
             request.Offset, next < bytes.Length ? next : null, session.Info.Revision);
     });
 
-    private static List<(ResourceInfo Info, byte[]? Bytes)> FlattenResources(
+    private static List<(ResourceInfo Info, byte[]? Bytes, ProgramResourceInstance Instance)> FlattenResources(
         Guid programId,
         IEnumerable<ProgramResource> resources)
     {
-        var result = new List<(ResourceInfo, byte[]?)>();
+        var result = new List<(ResourceInfo, byte[]?, ProgramResourceInstance)>();
         void Visit(ProgramResource resource, string path)
         {
             var itemPath = string.IsNullOrEmpty(path) ? resource.Name ?? "(unnamed)" : $"{path}/{resource.Name ?? "(unnamed)"}";
@@ -811,7 +743,7 @@ public sealed partial class SessionManager
             var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"{programId:N}:{itemPath}:{instance.Type}:{instance.FileExtension}"));
             var id = new Guid(digest.AsSpan(0, 16));
             result.Add((new ResourceInfo(id, programId, instance.Name ?? "(unnamed)", itemPath,
-                instance.Type, instance.FileExtension, instance.Bytes?.Length ?? 0), instance.Bytes));
+                instance.Type, instance.FileExtension, instance.Bytes?.Length ?? 0), instance.Bytes, instance));
         }
         foreach (var resource in resources)
             Visit(resource, "");

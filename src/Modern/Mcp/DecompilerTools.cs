@@ -49,10 +49,10 @@ public sealed class DecompilerTools(HostClient client)
     public Task<ProgramProperties> ProgramProperties(Guid sessionId, Guid programId, CancellationToken cancellationToken) =>
         client.GetProgramPropertiesAsync(new(sessionId, programId), cancellationToken);
 
-    [McpServerTool(Name = "reko_find_references"), Description("Find code and data locations that point to an address, in bounded pages.")]
+    [McpServerTool(Name = "reko_find_references"), Description("Find code and data locations that point to an address, or to any of several addresses, in bounded pages. Results are rendered as code unless view selects Strings or Data.")]
     public Task<SearchPage> FindReferences(Guid sessionId, Guid programId, string address, int offset = 0, int count = 100,
-        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
-        client.FindReferencesAsync(new(sessionId, programId, address, offset, count, expectedRevision), cancellationToken);
+        long? expectedRevision = null, string[]? addresses = null, SearchView view = SearchView.Default, CancellationToken cancellationToken = default) =>
+        client.FindReferencesAsync(new(sessionId, programId, address, offset, count, expectedRevision, addresses, view), cancellationToken);
 
     [McpServerTool(Name = "reko_project_details"), Description("List project programs, metadata and script input files.")]
     public Task<ProjectDetails> ProjectDetails(Guid sessionId, CancellationToken cancellationToken) =>
@@ -63,10 +63,15 @@ public sealed class DecompilerTools(HostClient client)
         long expectedRevision, CancellationToken cancellationToken) =>
         client.EditProjectInputAsync(new(sessionId, kind, path, add, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_list_imports"), Description("List a program's imported names, modules and addresses in bounded pages.")]
+    [McpServerTool(Name = "reko_list_imports"), Description("List a program's imported names, modules and addresses in bounded pages, sorted by Address, Module or Name. Ordinal imports show the name the dynamic linker resolves.")]
     public Task<ImportPage> ListImports(Guid sessionId, Guid programId, int offset = 0, int count = 200,
-        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
-        client.GetImportsAsync(new(sessionId, programId, offset, count, expectedRevision), cancellationToken);
+        long? expectedRevision = null, ImportSort sortBy = ImportSort.Address, bool descending = false, CancellationToken cancellationToken = default) =>
+        client.GetImportsAsync(new(sessionId, programId, offset, count, expectedRevision, sortBy, descending), cancellationToken);
+
+    [McpServerTool(Name = "reko_preview_resource"), Description("Decode a resource for display: images (BMP, ICO, PNG, GIF, JPEG), text and manifests, string and message tables, version information, icon groups, accelerators, menus and dialogs as RC listings, and WAVE audio details. Undecodable resources are Binary; read them with reko_read_resource.")]
+    public Task<ResourcePreviewInfo> PreviewResource(Guid sessionId, Guid programId, Guid resourceId, long? expectedRevision = null,
+        CancellationToken cancellationToken = default) =>
+        client.PreviewResourceAsync(new(sessionId, programId, resourceId, ExpectedRevision: expectedRevision), cancellationToken);
 
     [McpServerTool(Name = "reko_open_binary"), Description("Open a recognized binary or Reko project at an absolute path on the host. Referenced inputs are not copied; sessions, output and edits are persisted automatically.")]
     public Task<SessionInfo> OpenBinary(string path, CancellationToken cancellationToken) =>
@@ -118,10 +123,29 @@ public sealed class DecompilerTools(HostClient client)
         long? expectedRevision = null, CancellationToken cancellationToken = default) =>
         client.ReadMemoryAsync(new(sessionId, programId, address, count, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_search_memory"), Description("Search mapped byte-addressable memory for UTF-8 text or bytes using a hex: prefix. Searches are bounded and return address hits in pages.")]
-    public Task<SearchPage> SearchMemory(Guid sessionId, Guid programId, string query, int offset = 0, int count = 100,
-        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
-        client.SearchMemoryAsync(new(sessionId, programId, query, offset, count, expectedRevision), cancellationToken);
+    [McpServerTool(Name = "reko_search_memory"), Description("Search a program like the Windows Forms search commands. Text mode finds UTF-8 text or bytes using a hex: prefix; Pattern mode finds byte patterns with ? wildcards; Strings mode finds strings by character size, layout, minimum length and optional search areas (segment names and [begin-end] ranges); Unscanned lists fragments the scanner did not reach; Procedures lists all procedures. view renders details as Code, Strings or Data. Results are bounded and paged.")]
+    public Task<SearchPage> SearchMemory(Guid sessionId, Guid programId, string query = "", int offset = 0, int count = 100,
+        long? expectedRevision = null, SearchMode mode = SearchMode.Text, SearchView view = SearchView.Default,
+        StringCharacters characters = StringCharacters.Ascii, StringLayoutKind layout = StringLayoutKind.NullTerminated,
+        int minimumLength = 5, string? areas = null, CancellationToken cancellationToken = default) =>
+        client.SearchMemoryAsync(new(sessionId, programId, query, offset, count, expectedRevision, mode,
+            mode == SearchMode.Strings ? new(characters, layout, minimumLength, areas) : null, view), cancellationToken);
+
+    [McpServerTool(Name = "reko_mark_procedures"), Description("Mark several addresses, such as search results, as procedure entries in one revision; before data flow analysis only.")]
+    public Task<SessionInfo> MarkProcedures(Guid sessionId, Guid programId, string[] addresses, long expectedRevision, string? architecture = null,
+        CancellationToken cancellationToken = default) =>
+        client.MarkProceduresAsync(new(sessionId, programId, addresses, architecture, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_mark_types"), Description("Give several addresses the same Hungarian-notation type (for example i32, pch, ab) in one revision.")]
+    public Task<SessionInfo> MarkTypes(Guid sessionId, Guid programId, string[] addresses, string type, long expectedRevision,
+        CancellationToken cancellationToken = default) =>
+        client.MarkTypesAsync(new(sessionId, programId, addresses, type, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_mark_strings"), Description("Type several addresses, such as string search results, as strings of the given character size and layout in one revision.")]
+    public Task<SessionInfo> MarkStrings(Guid sessionId, Guid programId, string[] addresses, long expectedRevision,
+        StringCharacters characters = StringCharacters.Ascii, StringLayoutKind layout = StringLayoutKind.NullTerminated,
+        CancellationToken cancellationToken = default) =>
+        client.MarkStringsAsync(new(sessionId, programId, addresses, new(characters, layout), expectedRevision), cancellationToken);
 
     [McpServerTool(Name = "reko_read_disassembly"), Description("Decode up to 200 instructions at an architecture-specific address. Follow nextAddress to continue. Requires unchanged referenced inputs after host restart.")]
     public Task<DisassemblyPage> ReadDisassembly(Guid sessionId, Guid programId, string address, int count = 100,
@@ -150,6 +174,73 @@ public sealed class DecompilerTools(HostClient client)
     [McpServerTool(Name = "reko_decompile"), Description("Start decompilation, or finish a successfully scanned session. Returns immediately; poll reko_get_job.")]
     public Task<JobInfo> Decompile(Guid sessionId, CancellationToken cancellationToken) =>
         client.DecompileAsync(sessionId, cancellationToken);
+
+    [McpServerTool(Name = "reko_next_phase"), Description("Run the next Windows Forms analysis phase: scanning, data flow analysis, then type reconstruction and structuring. Returns immediately; poll reko_get_job.")]
+    public Task<JobInfo> NextPhase(Guid sessionId, CancellationToken cancellationToken) =>
+        client.NextPhaseAsync(sessionId, cancellationToken);
+
+    [McpServerTool(Name = "reko_restart_analysis"), Description("Discard analysis results and return the session to its initial phase, keeping every user edit; edits are reapplied when the session is analyzed again. Requires the current revision.")]
+    public Task<SessionInfo> RestartAnalysis(Guid sessionId, long expectedRevision, CancellationToken cancellationToken) =>
+        client.RestartAsync(new(sessionId, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_read_procedure_code"), Description("Read a procedure's code as styled lines in pages of at most 5000: IR blocks after scanning or data flow analysis, structured C-like code after decompilation. Spans carry styles and navigation targets (addresses, procedures, blocks).")]
+    public Task<ProcedureCode> ReadProcedureCode(Guid sessionId, Guid procedureId, int offset = 0, int count = 1000,
+        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
+        client.GetProcedureCodeAsync(new(sessionId, procedureId, offset, count, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_read_globals_code"), Description("Read the typed global variables of the segment starting at segmentAddress as styled C declarations.")]
+    public Task<CodeText> ReadGlobalsCode(Guid sessionId, Guid programId, string segmentAddress, int offset = 0, int count = 1000,
+        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
+        client.GetGlobalsCodeAsync(new(sessionId, programId, segmentAddress, offset, count, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_read_listing"), Description("Read the mixed code/data listing from an address: comments, procedure labels, disassembled code and memory dumps of data, at most 1000 lines. Follow nextAddress or previousAddress to page.")]
+    public Task<ListingPage> ReadListing(Guid sessionId, Guid programId, string address, int count = 200,
+        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
+        client.GetListingAsync(new(sessionId, programId, address, count, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_read_control_flow_graph"), Description("Read a scanned procedure's control flow graph: blocks with their code and the edges between them.")]
+    public Task<FlowGraph> ReadControlFlowGraph(Guid sessionId, Guid procedureId, long? expectedRevision = null,
+        CancellationToken cancellationToken = default) =>
+        client.GetFlowGraphAsync(new(sessionId, procedureId, ExpectedRevision: expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_code_view"), Description("Describe the Windows Forms combined code view of a program: the line counts of its whole-image listing and of its code pane (every procedure and typed global in address order, or only a segment's globals when segmentAddress is set).")]
+    public Task<CodeViewInfo> CodeView(Guid sessionId, Guid programId, string? segmentAddress = null, long? expectedRevision = null,
+        CancellationToken cancellationToken = default) =>
+        client.GetCodeViewAsync(new(sessionId, programId, segmentAddress, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_read_code_view"), Description("Read at most 1000 styled lines of the Listing or Code pane of a code view.")]
+    public Task<CodeText> ReadCodeView(Guid sessionId, Guid programId, CodePane pane, int offset = 0, int count = 200,
+        string? segmentAddress = null, long? expectedRevision = null, CancellationToken cancellationToken = default) =>
+        client.GetCodeViewLinesAsync(new(sessionId, programId, pane, offset, count, segmentAddress, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_locate_in_code_view"), Description("Find the listing line of an address and the corresponding code pane line.")]
+    public Task<CodeViewPosition> LocateInCodeView(Guid sessionId, Guid programId, string address, string? segmentAddress = null,
+        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
+        client.LocateInCodeViewAsync(new(sessionId, programId, address, segmentAddress, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_sync_code_view"), Description("Map a line of one code view pane to the corresponding line of the other pane, as the Windows Forms view synchronizes scrolling.")]
+    public Task<CodeViewPosition> SyncCodeView(Guid sessionId, Guid programId, CodePane pane, int line, string? segmentAddress = null,
+        long? expectedRevision = null, CancellationToken cancellationToken = default) =>
+        client.SyncCodeViewAsync(new(sessionId, programId, pane, line, segmentAddress, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_get_declaration"), Description("Read the user declaration at an address: a procedure signature or name, or a global variable declaration.")]
+    public Task<DeclarationInfo> GetDeclaration(Guid sessionId, Guid programId, string address, CancellationToken cancellationToken) =>
+        client.GetDeclarationAsync(new(sessionId, programId, address), cancellationToken);
+
+    [McpServerTool(Name = "reko_set_declaration"), Description("Declare a procedure (C signature or name) or, where no procedure starts, a C global variable at an address, as the Windows Forms Edit declaration command does. Requires the current revision.")]
+    public Task<SessionInfo> SetDeclaration(Guid sessionId, Guid programId, string address, string text, long expectedRevision,
+        CancellationToken cancellationToken) =>
+        client.SetDeclarationAsync(new(sessionId, programId, address, text, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_set_comment"), Description("Set or, with an empty text, remove the user comment at an address. Listings show it at once; decompiled code shows it after the analysis is restarted. Requires the current revision.")]
+    public Task<SessionInfo> SetComment(Guid sessionId, Guid programId, string address, string? text, long expectedRevision,
+        CancellationToken cancellationToken) =>
+        client.SetCommentAsync(new(sessionId, programId, address, text, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_set_block_label"), Description("Set or, with an empty label, remove the user label of a procedure block (a block id from reko_read_control_flow_graph or a block span). Requires the current revision.")]
+    public Task<SessionInfo> SetBlockLabel(Guid sessionId, Guid procedureId, string blockId, string? label, long expectedRevision,
+        CancellationToken cancellationToken) =>
+        client.SetBlockLabelAsync(new(sessionId, procedureId, blockId, label, expectedRevision), cancellationToken);
 
     [McpServerTool(Name = "reko_get_job"), Description("Read job state, progress and diagnostics. Completed jobs have output; failed jobs report errors.")]
     public Task<JobInfo> GetJob(Guid jobId, CancellationToken cancellationToken) =>
