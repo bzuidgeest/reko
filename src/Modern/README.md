@@ -24,6 +24,36 @@ complete runtime directory can be supplied with `--engine-directory` or
 `REKO_ENGINE_DIRECTORY`. Merely building Core and Decompiler does not produce
 the required plugin bundle.
 
+### Graphviz for the Avalonia call graph
+
+Call graph layout and its integration tests use [Graphviz](https://graphviz.org/download/)
+with `dot -Tjson0`. The host, CLI and MCP can run independently of Graphviz.
+Avalonia checks `REKO_GRAPHVIZ_DOT` (an executable path), then
+`graphviz/bin/dot` or `graphviz/bin/dot.exe` beside the application, then the
+system `PATH`. A system installation is enough for local development.
+
+To bundle Graphviz 16.1.2, run the matching command from the repository root
+**before** building or publishing Modern. Both scripts check SHA-256 digests
+and stage the tool under `Avalonia/obj/graphviz/<rid>` for the build to copy.
+
+- On Linux or macOS run `./src/Modern/build-graphviz.sh`. This compiles the
+  [release source](https://graphviz.org/download/source/) with built-in layout
+  plugins. Install a C/C++ toolchain, make, flex, bison, pkg-config, curl,
+  tar, xz and shasum. An optional first argument supplies the local source
+  archive for an offline build.
+- For Windows x64 run `pwsh -File src/Modern/build-graphviz.ps1`. This stages
+  the official Windows x64 ZIP's dot executable, DLLs and plugin configuration.
+- For another target or a custom distribution pass
+  `-p:GraphvizRoot=/absolute/path/to/bundle` when building or publishing.
+  Use a dedicated redistribution directory with `bin/dot` or `bin/dot.exe`,
+  its required libraries, plugins and license files. The entire directory
+  is copied. The bundle must match the target OS and architecture.
+
+The layout worker sends generated numeric node IDs, dimensions and edges to
+one local process per graph refresh. Avalonia draws the returned geometry
+and adds procedure names and addresses. Loading another page cancels obsolete
+layout work. The worker stops the process after 60 seconds.
+
 ## Launch the new GUI
 
 Before the first launch, run **build Modern launch prerequisites** from
@@ -241,8 +271,14 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   and backward, loading the next page as needed. Each request scans at most
   64 MiB and returns pages of at most 200 hits.
 - After scanning, **View > Call graph** shows the program's procedures and
-  directed edges in pages of 200. Select a node with the mouse or arrow keys.
-  Double-click or press Enter to open its source.
+  directed edges in pages of 200. Avalonia uses Graphviz `dot` through `ICallGraphLayout`
+  to arrange callers above callees, route recursive calls and group connected
+  procedures. Loading more nodes recalculates the layout including calls
+  between pages. Select a node in the graph or procedure list to highlight
+  callers in amber and callees in cyan. Click empty space to clear the focus.
+  Drag empty space to pan. Use arrow keys to select nearby procedures, then
+  press Enter or double-click to open source. Zoom with the slider, Ctrl+wheel,
+  + or −. Ctrl+0 resets zoom.
 - Choose **Show call hierarchy** from a procedure's context menu or the call
   graph, or use **View > Call hierarchy**. The navigator shows callers on the
   left, the current procedure in the middle and callees on the right. Each list
@@ -509,8 +545,7 @@ when the next character requires a pair, produces `InvalidRange`.
 Memory search is limited to 64 MiB and 10,000 hits per request. Procedure
 signature editing covers C function declarations, not arbitrary type-library or
 global-data editing. Resources are shown as bytes rather than specialized image,
-audio, or structured-resource previews. Call graphs use a simple grid layout,
-not a full graph-layout engine. See the parity table in the
+audio, or structured-resource previews. See the parity table in the
 [architecture plan](../../doc/netmq-architecture-plan.md) for the remaining
 Windows Forms work.
 Native plugin deployment is still the existing engine bundle's responsibility.

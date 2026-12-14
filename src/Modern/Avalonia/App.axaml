@@ -278,7 +278,7 @@
             </ListBox>
             <GridSplitter Grid.Column="1" ResizeDirection="Columns" VerticalAlignment="Stretch" />
             <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-              <vm:CallGraphControl Nodes="{Binding Workspace.CallGraphNodes}" Edges="{Binding Workspace.CallGraphEdges}"
+              <vm:CallGraphControl x:Name="Calls" Nodes="{Binding Workspace.CallGraphNodes}" Edges="{Binding Workspace.CallGraphEdges}"
                                    SelectedNode="{Binding Workspace.SelectedCallGraphNode}" OpenCommand="{Binding Workspace.OpenCallGraphProcedureCommand}"
                                    AutomationProperties.Name="Navigable procedure call graph" />
             </ScrollViewer>
@@ -286,6 +286,12 @@
           <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6">
             <Button Content="Open source" Command="{Binding Workspace.OpenCallGraphProcedureCommand}" />
             <Button Content="More nodes" Command="{Binding Workspace.MoreCallGraphCommand}" />
+            <TextBlock Text="Zoom" Margin="12,0,0,0" VerticalAlignment="Center" />
+            <Slider Minimum="0.1" Maximum="3" Width="140" Value="{Binding #Calls.Zoom, Mode=TwoWay}"
+                    AutomationProperties.Name="Call graph zoom" />
+            <TextBlock Text="{Binding #Calls.Zoom, StringFormat={}{0:P0}}" Width="60" VerticalAlignment="Center" />
+            <TextBlock Text="● Callers" Foreground="#FFBD69" VerticalAlignment="Center" Margin="12,0,6,0" />
+            <TextBlock Text="● Callees" Foreground="#51D5E7" VerticalAlignment="Center" />
           </StackPanel>
         </Grid>
         <Grid IsVisible="{Binding Workspace.ShowingHierarchy}" ColumnDefinitions="*,5,*,5,*" Margin="6">

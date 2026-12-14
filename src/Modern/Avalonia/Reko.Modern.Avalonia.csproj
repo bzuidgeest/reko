@@ -4,8 +4,8 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Reko.Modern.Tests" />
     <ProjectReference Include="../Client/Reko.Modern.Client.csproj" />
-    <PackageReference Include="AutomaticGraphLayout" Version="1.1.12" />
     <PackageReference Include="Avalonia" Version="12.2.0" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
@@ -14,4 +14,17 @@
     <PackageReference Include="Dock.Model.Mvvm" Version="12.2.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
   </ItemGroup>
+  <PropertyGroup>
+    <GraphvizRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</GraphvizRid>
+    <GraphvizRid Condition="'$(GraphvizRid)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</GraphvizRid>
+    <GraphvizRoot Condition="'$(GraphvizRoot)' == '' and Exists('$(MSBuildProjectDirectory)/obj/graphviz/$(GraphvizRid)/bin')">$(MSBuildProjectDirectory)/obj/graphviz/$(GraphvizRid)</GraphvizRoot>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GraphvizRoot)' != ''">
+    <Content Include="$(GraphvizRoot)/**/*" Link="graphviz/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="ValidateGraphvizBundle" BeforeTargets="PrepareForBuild" Condition="'$(GraphvizRoot)' != ''">
+    <Error Condition="!Exists('$(GraphvizRoot)/bin/dot') and !Exists('$(GraphvizRoot)/bin/dot.exe')"
+           Text="GraphvizRoot must point to a redistributable Graphviz directory containing bin/dot or bin/dot.exe." />
+  </Target>
 </Project>
