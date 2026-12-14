@@ -170,12 +170,14 @@ public sealed class MemoryDocument : SourceDocument
     public IAsyncRelayCommand? FindPatternCommand { get; set; }
     public IAsyncRelayCommand? TextEncodingCommand { get; set; }
     public IAsyncRelayCommand? CopyInstructionCommand { get; set; }
+    public IAsyncRelayCommand? EditAnnotationCommand { get; set; }
+    public IAsyncRelayCommand? JumpTableCommand { get; set; }
     public IAsyncRelayCommand? InstructionRegistersCommand { get; set; }
     public IAsyncRelayCommand? CallSiteCommand { get; set; }
     public IAsyncRelayCommand<InstructionPart>? FollowCommand { get; set; }
     public IAsyncRelayCommand? OpenTargetInNewWindowCommand { get; set; }
     public IEnumerable<IAsyncRelayCommand?> SelectionCommands => [CopyCommand, GoToPointerCommand, MarkTypeCommand, MarkProcedureCommand,
-        EditProcedureCommand, FindReferencesCommand, FindPatternCommand, CopyInstructionCommand, InstructionRegistersCommand,
+        EditProcedureCommand, FindReferencesCommand, FindPatternCommand, CopyInstructionCommand, EditAnnotationCommand, JumpTableCommand, InstructionRegistersCommand,
         CallSiteCommand, OpenTargetInNewWindowCommand, PreviousPageCommand, TextEncodingCommand];
     public bool CanGoBack => historyIndex > 0;
     public bool CanGoForward => historyIndex + 1 < history.Count;

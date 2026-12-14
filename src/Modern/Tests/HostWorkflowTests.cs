@@ -71,6 +71,22 @@ public sealed class HostWorkflowTests
                 Click("OK");
                 await Task.Yield();
             }
+            var jumpInfo = new JumpTableInfo("00400000", 4, ["eax"], null, 1);
+            var jump = dialogs.EditJumpTableAsync(jumpInfo, null, (address, width, count, basis) =>
+                Task.FromResult(new[] { new JumpTableEntry("00400008", "ret"), new JumpTableEntry("00400009", "ret") }));
+            Active().GetVisualDescendants().OfType<TextBox>().First().Text = "00400010";
+            Active().GetVisualDescendants().OfType<ComboBox>().First().SelectedIndex = 0;
+            Click("Preview");
+            Assert.That(Active().GetVisualDescendants().OfType<ListBox>().Single().ItemCount, Is.EqualTo(2));
+            Click("Save");
+            var definition = (await jump)!.Table!;
+            Assert.That(definition.IndexRegister, Is.EqualTo("eax"));
+            Assert.That(definition.TableAddress, Is.EqualTo("00400010"));
+            Assert.That(definition.Destinations, Is.EqualTo(new[] { "00400008", "00400009" }));
+            jump = dialogs.EditJumpTableAsync(jumpInfo with { Table = definition }, null,
+                (_, _, _, _) => throw new InvalidOperationException());
+            Click("Remove");
+            Assert.That((await jump)!.Table, Is.Null);
             var filter = dialogs.FilterDiagnosticsAsync(new());
             Active().GetVisualDescendants().OfType<CheckBox>().Single(b => Equals(b.Content, "Warnings")).IsChecked = false;
             Click("OK");
@@ -560,6 +576,62 @@ public sealed class HostWorkflowTests
         Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
     }
 
+    private string WriteJumpTableImage()
+    {
+        var path = Path.Combine(directory, "switch.raw");
+        // jmp edx (no inferable table), two returns, signed offsets from 0x400010 and absolute pointers.
+        File.WriteAllBytes(path, [0xFF, 0xE2, 0, 0, 0, 0, 0, 0, 0xC3, 0xC3, 0, 0,
+            0xF8, 0xFF, 0xF9, 0xFF, 8, 0, 0x40, 0, 9, 0, 0x40, 0]);
+        return path;
+    }
+
+    [Test]
+    public async Task JumpTableAndAnnotationSurviveProjectSaveAndDriveScan()
+    {
+        var session = await client.OpenRawAsync(WriteJumpTableImage(), new("x86-protected-32", "elf-neutral", "00400000", "00400000"));
+        var second = new HostClient(connection);
+        var target = new AddressRequest(session.Id, session.Programs.Single().Id, "00400000");
+        var info = await second.GetJumpTableAsync(target);
+        Assert.That(info.Registers, Does.Contain("eax"));
+        var preview = new PreviewJumpTableRequest(session.Id, target.ProgramId, target.Address, "00400010", 4, 2, null, info.Revision);
+        var entries = await client.PreviewJumpTableAsync(preview);
+        Assert.That(entries.Select(e => e.Address), Is.EqualTo(new[] { "00400008", "00400009" }));
+        Assert.That(entries[0].Instruction, Does.Contain("ret"));
+        var offsets = await client.PreviewJumpTableAsync(preview with { TableAddress = "0040000C", RelativeBase = "00400010", EntrySize = 2 });
+        Assert.That(offsets, Is.EqualTo(entries));
+        Assert.ThrowsAsync<HostException>(() => client.PreviewJumpTableAsync(preview with { Count = 3 }));
+        Assert.ThrowsAsync<HostException>(() => client.GetJumpTableAsync(target with { Address = "00400008" }));
+        var table = new JumpTableDefinition("0040000C", "eax", 2, offsets.Select(e => e.Address).ToArray());
+        var edit = new SetJumpTableRequest(session.Id, target.ProgramId, target.Address, table, info.Revision);
+        Assert.ThrowsAsync<HostException>(() => client.SetJumpTableAsync(edit with { Table = table with { IndexRegister = "bad" } }));
+        session = await client.SetJumpTableAsync(edit);
+        Assert.ThrowsAsync<HostException>(() => second.SetJumpTableAsync(edit with { Table = null }));
+        session = await second.SetCommentAsync(new(session.Id, target.ProgramId, target.Address, "dispatch", session.Revision));
+        var project = Path.Combine(directory, "switch.dcproject");
+        await client.SaveProjectAsync(new(session.Id, project, session.Revision));
+        var restored = await second.OpenBinaryAsync(project);
+        var reopened = new AddressRequest(restored.Id, restored.Programs.Single().Id, target.Address);
+        var saved = await client.GetJumpTableAsync(reopened);
+        Assert.That(saved.Table?.EntrySize, Is.EqualTo(2));
+        Assert.That(saved.Table!.IndexRegister, Is.EqualTo("eax"));
+        Assert.That(saved.Table.TableAddress, Is.EqualTo(table.TableAddress));
+        Assert.That(saved.Table.Destinations, Is.EqualTo(table.Destinations));
+        Assert.That((await client.GetCommentAsync(reopened)).Text, Is.EqualTo("dispatch"));
+        var job = await client.WaitForJobAsync((await client.ScanAsync(restored.Id)).Id);
+        Assert.That(job.State, Is.EqualTo(JobState.Completed), job.Error);
+        var proc = (await client.GetProceduresAsync(restored.Id)).Items.First();
+        var graph = await client.GetFlowGraphAsync(new(restored.Id, proc.Id));
+        Assert.That(graph.Nodes.Select(n => n.Address), Does.Contain("00400008").And.Contain("00400009"));
+        var current = await client.GetJumpTableAsync(target);
+        await second.SetJumpTableAsync(edit with { Table = null, ExpectedRevision = current.Revision });
+        Assert.That((await client.GetJumpTableAsync(target)).Table, Is.Null);
+        var afterScan = await second.GetJumpTableAsync(reopened);
+        var removed = await second.SetJumpTableAsync(new(restored.Id, reopened.ProgramId, reopened.Address, null, afterScan.Revision));
+        await client.RestartAsync(new(restored.Id, removed.Revision));
+        Assert.That((await second.GetJumpTableAsync(reopened)).Table, Is.Null);
+        Assert.That((await second.GetCommentAsync(reopened)).Text, Is.EqualTo("dispatch"));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task McpAdapterExposesTheHostWorkflowOverStdio(bool launchThroughHost)
@@ -585,6 +657,31 @@ public sealed class HostWorkflowTests
         await using var mcp = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
         var tools = await mcp.ListToolsAsync(cancellationToken: timeout.Token);
         await CheckDialogToolsAsync();
+        var image = await Invoke<SessionInfo>("reko_open_raw", new()
+        {
+            ["path"] = WriteJumpTableImage(), ["architecture"] = "x86-protected-32", ["platform"] = "elf-neutral",
+            ["loadAddress"] = "00400000", ["entryPoint"] = "00400000"
+        });
+        var jump = new Dictionary<string, object?>
+        {
+            ["sessionId"] = image.Id, ["programId"] = image.Programs.Single().Id, ["address"] = "00400000"
+        };
+        var annotation = await Invoke<CommentInfo>("reko_get_comment", jump);
+        await Invoke<SessionInfo>("reko_set_comment", new(jump) { ["text"] = "switch", ["expectedRevision"] = annotation.Revision });
+        var instruction = (await Invoke<DisassemblyPage>("reko_read_disassembly", new(jump) { ["count"] = 1 })).Items.Single();
+        Assert.That(instruction.Annotation, Is.EqualTo("switch"));
+        Assert.That(instruction.IsIndirectJump, Is.True);
+        var table = await Invoke<JumpTableInfo>("reko_get_jump_table", jump);
+        var entries = await Invoke<JumpTableEntry[]>("reko_preview_jump_table", new(jump)
+        {
+            ["tableAddress"] = "00400010", ["count"] = 2, ["entrySize"] = 4, ["expectedRevision"] = table.Revision
+        });
+        await Invoke<SessionInfo>("reko_set_jump_table", new(jump)
+        {
+            ["table"] = new JumpTableDefinition("00400010", "eax", 4, entries.Select(e => e.Address).ToArray()),
+            ["expectedRevision"] = table.Revision
+        });
+        Assert.That((await Invoke<JumpTableInfo>("reko_get_jump_table", jump)).Table?.Destinations, Has.Length.EqualTo(2));
         Assert.That(tools.Select(tool => tool.Name), Does.Contain("reko_open_binary")
             .And.Contain("reko_search_memory").And.Contain("reko_call_graph")
             .And.Contain("reko_edit_procedure_signature").And.Contain("reko_list_resources")
@@ -702,6 +799,20 @@ public sealed class HostWorkflowTests
             Assert.That(preview.Text, Does.Contain("int32 count;").And.Contain("0x4: length"));
             Assert.That((await Invoke<DeclarationCheck>("reko_check_type", new() { ["type"] = "i32" })).Valid, Is.True);
             Assert.That((await Invoke<DeclarationCheck>("reko_check_type", new() { ["type"] = "" })).Valid, Is.False);
+            var asmPath = Path.Combine(directory, $"mcp-{launchThroughHost}.asm");
+            File.WriteAllText(asmPath, "\t.i86\n\tret\n");
+            var assembled = await Invoke<SessionInfo>("reko_open_assembler", new()
+            {
+                ["path"] = asmPath, ["architecture"] = "x86-real-16", ["loadAddress"] = "0800:0100"
+            });
+            var savedAsm = await Invoke<SavedProject>("reko_save_project", new()
+            {
+                ["sessionId"] = assembled.Id, ["expectedRevision"] = assembled.Revision, ["path"] = asmPath + ".dcproject"
+            });
+            var reopenedAsm = await Invoke<SessionInfo>("reko_open_binary", new() { ["path"] = savedAsm.Path });
+            var asmDetails = await Invoke<ProjectDetails>("reko_project_details", new() { ["sessionId"] = reopenedAsm.Id });
+            Assert.That(asmDetails.Programs.Single().AssemblerLoadAddress, Is.EqualTo("0800:0100"));
+            Assert.That(asmDetails.Programs.Single().Path, Is.EqualTo(asmPath));
             var formats = await Invoke<FormatCatalog>("reko_list_formats", []);
             Assert.That(formats.ProcessorSettings!["x86-real-16"].Models.Select(model => model.Name), Does.Contain("8086"));
             var rawPath = Path.Combine(directory, $"options-{launchThroughHost}.raw");
@@ -1499,6 +1610,9 @@ public sealed class HostWorkflowTests
             if (answer is not null) DeclarationChecks.Add(await check(answer));
             return answer;
         }
+        public JumpTableEdit? JumpTable { get; set; }
+        public Task<JumpTableEdit?> EditJumpTableAsync(JumpTableInfo info, DiagnosticTarget? hint,
+            Func<string, int, int, string?, Task<JumpTableEntry[]>> preview) => Task.FromResult(JumpTable);
         public Task<string?> EditCommentAsync(string hint, string? text) => Task.FromResult(Prompts.Dequeue());
         public Queue<StringSearchOptions?> StringSearches { get; } = new();
         public IReadOnlyList<string> RecentSearchAreas { get; private set; } = [];
@@ -1696,6 +1810,35 @@ public sealed class HostWorkflowTests
         Assert.That(document.IsDirty, Is.False);
         var scripts = model.ProjectNodes.Single(node => node.SessionId == model.SelectedSession!.Id).Children.Single(node => node.Kind == "ScriptFiles");
         Assert.That(scripts.Children.Select(node => node.Item), Does.Contain(script));
+    }
+
+    [AvaloniaTest]
+    public async Task JumpTableAndRemoteAnnotationsInUnscannedMemory()
+    {
+        var path = WriteJumpTableImage();
+        var dialogs = new ScriptedDialogs();
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            _ => Task.FromResult<RawImageOptions?>(new("x86-protected-32", "elf-neutral", "00400000", "00400000")), dialogs: dialogs);
+        await model.ConnectAsync();
+        await model.OpenRawCommand.ExecuteAsync(null);
+        await model.MemoryCommand.ExecuteAsync(null);
+        var document = model.OpenDocuments.OfType<MemoryDocument>().Single();
+        document.SelectedInstruction = document.Instructions.First();
+        var session = model.SelectedSession!;
+        var target = new AddressRequest(session.Id, document.Program.Id, document.SelectedInstruction.Address);
+        var second = new HostClient(connection);
+        await second.SetCommentAsync(new(session.Id, target.ProgramId, target.Address, "from MCP", session.Revision));
+        await model.RefreshCommand.ExecuteAsync(null);
+        Assert.That(document.SelectedInstruction?.Annotation, Is.EqualTo("from MCP"), model.Status);
+        Assert.That(document.JumpTableCommand!.CanExecute(null), Is.True);
+        dialogs.JumpTable = new(new("00400010", "eax", 4, ["00400008", "00400009"]));
+        await document.JumpTableCommand.ExecuteAsync(null);
+        Assert.That((await second.GetJumpTableAsync(target)).Table?.IndexRegister, Is.EqualTo("eax"), model.Status);
+        dialogs.JumpTable = new(Table: null);
+        await document.JumpTableCommand.ExecuteAsync(null);
+        Assert.That((await second.GetJumpTableAsync(target)).Table, Is.Null, model.Status);
+        document.SelectedInstruction = document.Instructions.Last();
+        Assert.That(document.JumpTableCommand.CanExecute(null), Is.False);
     }
 
     [AvaloniaTest]
@@ -2190,7 +2333,83 @@ public sealed class HostWorkflowTests
     }
 
     [Test]
-    public async Task AssemblerSourcesOpenAsSessionsButCannotBeSavedAsProjects()
+    public async Task LegacyAssemblerReferencesCanBeSavedAndRemovedWithoutDeletingSource()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(directory, "legacy assembly")).FullName;
+        var path = Path.Combine(folder, "two.dcproject");
+        var first = Path.Combine(folder, "first.asm");
+        var second = Path.Combine(folder, "second.asm");
+        var raw = Path.Combine(folder, "middle.raw");
+        File.WriteAllBytes(raw, [0xC3]);
+        File.WriteAllText(first, "\t.i86\n\tret\n");
+        File.WriteAllText(second, "\t.i86\n\tdec cx\n\tret\n");
+        File.WriteAllText(path, """
+            <?xml version="1.0"?>
+            <project xmlns="http://schemata.jklnet.org/Reko/v5">
+              <arch>x86-real-16</arch>
+              <platform>ms-dos</platform>
+              <input>
+                <location>middle.raw</location>
+                <user>
+                  <loader>raw</loader>
+                  <processor name="x86-real-16" />
+                  <platform name="ms-dos" />
+                  <address>0C00:0100</address>
+                </user>
+              </input>
+              <asm beforeInput="0"><filename>first.asm</filename><assembler>x86-real-16</assembler></asm>
+              <asm><filename>second.asm</filename><assembler>x86-real-16</assembler></asm>
+            </project>
+            """);
+        var session = await client.OpenBinaryAsync(path);
+        var order = new[] { "first.asm", "middle.raw", "second.asm" };
+        Assert.That(session.Programs.Select(p => p.Name), Is.EqualTo(order));
+        var saved = await client.SaveProjectAsync(new(session.Id, null, session.Revision));
+        await client.CloseSessionAsync(new(session.Id, saved.Revision));
+        session = await client.OpenBinaryAsync(saved.Path);
+        Assert.That(session.Programs.Select(p => p.Name), Is.EqualTo(order));
+        var survivor = session.Programs[2].Id;
+        session = await client.EditProjectInputAsync(new(session.Id, ProjectInputKind.Binary, raw, false, session.Revision));
+        Assert.That(session.Programs.Select(p => p.Name), Is.EqualTo(new[] { "first.asm", "second.asm" }));
+        session = await client.EditProjectInputAsync(new(session.Id, ProjectInputKind.Binary, first, false, session.Revision));
+        Assert.That(session.Programs.Single().Id, Is.EqualTo(survivor));
+        await client.SaveProjectAsync(new(session.Id, null, session.Revision));
+        Assert.That(File.Exists(first), Is.True);
+        var reopened = await client.OpenBinaryAsync(path);
+        Assert.That(reopened.Programs.Single().Name, Is.EqualTo("second.asm"));
+    }
+
+    [AvaloniaTest]
+    public async Task AssemblerWorkspaceEnablesSaveAsSaveAndClosePrompt()
+    {
+        var path = Path.Combine(directory, "workspace assembler.dcproject");
+        var source = Path.Combine(directory, "workspace source.asm");
+        File.WriteAllText(source, "\t.i86\n\tret\n");
+        var dialogs = new ScriptedDialogs { Assembler = (source, "x86-real-16", "0800:0100") };
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
+            chooseProjectPath: () => Task.FromResult<string?>(path), dialogs: dialogs);
+        await model.ConnectAsync();
+        await model.OpenAssemblerCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession!.IsAssembled, Is.True, model.Status);
+        Assert.That(model.SaveProjectAsCommand.CanExecute(null), Is.True);
+        await model.SaveProjectAsCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession.ProjectPath, Is.EqualTo(path), model.Status);
+        Assert.That(model.SaveProjectCommand.CanExecute(null), Is.True);
+        await model.SaveProjectCommand.ExecuteAsync(null);
+        var id = model.SelectedSession.Id;
+        dialogs.Confirm = ConfirmResult.Cancel;
+        await model.CloseProjectCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession?.Id, Is.EqualTo(id));
+        dialogs.Confirm = ConfirmResult.Yes;
+        await model.CloseProjectCommand.ExecuteAsync(null);
+        Assert.That(model.Sessions.Any(s => s.Id == id), Is.False, model.Status);
+        await model.OpenCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession?.IsAssembled, Is.True, model.Status);
+        Assert.That(model.SelectedSession!.ProjectPath, Is.EqualTo(path));
+    }
+
+    [Test]
+    public async Task AssemblerProjectsPreserveSourceAddressAndEditsAcrossSaveAndReload()
     {
         var catalog = await client.GetAssemblersAsync();
         Assert.That(catalog.Architectures, Does.Contain("x86-real-16"));
@@ -2202,15 +2421,35 @@ public sealed class HostWorkflowTests
         var completed = await client.WaitForJobAsync((await client.DecompileAsync(session.Id)).Id);
         Assert.That(completed.State, Is.EqualTo(JobState.Completed), completed.Error);
         session = await client.GetSessionAsync(session.Id);
-        var unsupported = Assert.ThrowsAsync<HostException>(() => client.SaveProjectAsync(
-            new(session.Id, Path.Combine(directory, "assembled.dcproject"), session.Revision)));
-        Assert.That(unsupported!.Code, Is.EqualTo("UnsupportedProject"));
+        var folder = Directory.CreateDirectory(Path.Combine(directory, "saved projects")).FullName;
+        var path = Path.Combine(folder, "assembled.dcproject");
+        await client.SaveProjectAsync(new(session.Id, path, session.Revision));
+        var xml = File.ReadAllText(path);
+        Assert.That(xml, Does.Contain("<asm").And.Contain(Path.GetFileName(source)).And.Not.Contain(directory));
+        var reopened = await client.OpenBinaryAsync(path);
+        Assert.That(reopened.IsAssembled, Is.True);
+        Assert.That((await client.GetProjectDetailsAsync(reopened.Id)).Programs.Single().Path, Is.EqualTo(source));
+        var second = await client.WaitForJobAsync((await client.DecompileAsync(reopened.Id)).Id);
+        Assert.That(second.State, Is.EqualTo(JobState.Completed), second.Error);
         var bad = Assert.ThrowsAsync<HostException>(() => client.OpenAssemblerAsync(source, "x86-protected-64-nonexistent"));
         Assert.That(bad!.Code, Is.EqualTo("UnknownArchitecture"));
         var address = Assert.ThrowsAsync<HostException>(() => client.OpenAssemblerAsync(source, "x86-real-16", "not-an-address"));
         Assert.That(address!.Code, Is.EqualTo("InvalidAddress"));
         var based = await client.OpenAssemblerAsync(source, "x86-real-16", "0800:0100");
         Assert.That((await client.GetMemoryMapAsync(based.Id, based.Programs.Single().Id))[0].Address, Is.EqualTo("0800:0100"));
+        based = await client.SetCommentAsync(new(based.Id, based.Programs.Single().Id, "0800:0100", "entry", based.Revision));
+        var basedPath = Path.Combine(folder, "based.dcproject");
+        await client.SaveProjectAsync(new(based.Id, basedPath, based.Revision));
+        var restored = await client.OpenBinaryAsync(basedPath);
+        var details = (await client.GetProjectDetailsAsync(restored.Id)).Programs.Single();
+        Assert.That(details.AssemblerArchitecture, Is.EqualTo("x86-real-16"));
+        Assert.That(details.AssemblerLoadAddress, Is.EqualTo("0800:0100"));
+        Assert.That((await client.GetCommentAsync(new(restored.Id, details.Id, "0800:0100"))).Text, Is.EqualTo("entry"));
+        await client.SaveProjectAsync(new(restored.Id, null, restored.Revision));
+        File.WriteAllText(source, "\t.i86\n\tdec cx\n\tret\n");
+        var changed = await client.OpenBinaryAsync(basedPath);
+        var page = await client.GetDisassemblyAsync(new(changed.Id, changed.Programs.Single().Id, "0800:0100", 1));
+        Assert.That(page.Items.Single().Text, Does.Contain("dec"));
     }
 
     [Test]
@@ -2893,6 +3132,16 @@ public sealed class HostWorkflowTests
             await model.MemoryCommand.ExecuteAsync(null);
             var document = model.OpenDocuments.OfType<MemoryDocument>().Single();
             Assert.That(document.Instructions, Is.Not.Empty);
+            document.SelectedInstruction = document.Instructions.First();
+            dialogs.Prompts.Enqueue("return 42");
+            await document.EditAnnotationCommand!.ExecuteAsync(null);
+            Assert.That(document.Instructions.First().Annotation, Is.EqualTo("return 42"), model.Status);
+            document.SelectedInstruction = document.Instructions.First();
+            await document.CopyInstructionCommand!.ExecuteAsync(null);
+            Assert.That(dialogs.Clipboard, Does.Contain("return 42"));
+            dialogs.Prompts.Enqueue("");
+            await document.EditAnnotationCommand.ExecuteAsync(null);
+            Assert.That(document.Instructions.First().Annotation, Is.Null, model.Status);
             Assert.That(document.ImageMap!.Segments, Is.Not.Empty);
             Assert.That(document.Visualization, Is.Not.Null);
             document.SelectRange(0, 5);

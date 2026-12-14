@@ -38,7 +38,7 @@ public sealed partial class MainViewModel
     private void InitializeWorkspaceCommands()
     {
         SaveProjectAsCommand = Command(() => SaveAsync(forceChoose: true),
-            () => SelectedSession is { IsAssembled: false } && chooseProjectPath is not null);
+            () => SelectedSession is not null && chooseProjectPath is not null);
         CloseProjectCommand = Command(CloseProjectAsync, () => SelectedSession is not null);
         NewScriptCommand = Command(NewScriptAsync, () => CanEditProjectInputs() && dialogs is not null);
         OpenAssemblerCommand = Command(OpenAssemblerAsync, () => dialogs is not null);
@@ -105,7 +105,7 @@ public sealed partial class MainViewModel
     private async Task CloseProjectAsync()
     {
         var session = SelectedSession ?? throw new InvalidOperationException("Select a project.");
-        if (dialogs is not null && !session.IsAssembled)
+        if (dialogs is not null)
         {
             var answer = await dialogs.ConfirmAsync("Close project", "Do you want to save any changes made to the decompiler project?");
             if (answer == ConfirmResult.Cancel) return;

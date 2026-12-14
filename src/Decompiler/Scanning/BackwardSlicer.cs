@@ -164,7 +164,9 @@ namespace Reko.Scanning
                 // more than one entry. The safest assumption is that it
                 // has two entries.
                 listener.Warn(
-                    listener.CreateAddressNavigator(host.Program, addrSwitch),
+                    xfer is RtlCall
+                        ? listener.CreateAddressNavigator(host.Program, addrSwitch)
+                        : listener.CreateJumpTableNavigator(host.Program, host.Architecture, addrSwitch, null, 0),
                     "Unable to determine size of call or jump table; there may be more than 2 entries.");
                 ctx.Add(index, new IntervalValueSet(index.DataType, StridedInterval.Create(1, 0, 1)));
             }
@@ -178,7 +180,9 @@ namespace Reko.Scanning
                 // assumption that the jump table has 2 items; it wouldn't 
                 // make sense to be indexing otherwise.
                 listener.Warn(
-                    listener.CreateAddressNavigator(host.Program, addrSwitch),
+                    xfer is RtlCall
+                        ? listener.CreateAddressNavigator(host.Program, addrSwitch)
+                        : listener.CreateJumpTableNavigator(host.Program, host.Architecture, addrSwitch, null, 0),
                     "Unable to determine the upper bound of an indirect call or jump; there may be more than 2 entries.");
                 var vs = new IntervalValueSet(
                     this.JumpTableIndex!.DataType,

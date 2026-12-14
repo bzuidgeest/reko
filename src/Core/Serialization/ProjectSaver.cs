@@ -63,8 +63,26 @@ namespace Reko.Core.Serialization
         /// <returns></returns>
         public Project_v5 Serialize(ImageLocation projectLocation, Project project)
         {
-            var inputFiles = project.Programs.Select(
-                p => VisitProgram(projectLocation, p)).ToList();
+            var inputFiles = new List<DecompilerInput_v5>();
+            var assemblerFiles = new List<AssemblerFile_v3>();
+            foreach (var program in project.Programs)
+            {
+                var input = VisitProgram(projectLocation, program);
+                if (program.AssemblerArchitecture is { } architecture)
+                {
+                    assemblerFiles.Add(new AssemblerFile_v3
+                    {
+                        Filename = input.Location,
+                        Assembler = architecture,
+                        User = input.User,
+                        BeforeInput = inputFiles.Count,
+                    });
+                }
+                else
+                {
+                    inputFiles.Add(input);
+                }
+            }
             var metadataFiles = project.MetadataFiles.Select(
                 m => VisitMetadataFile(projectLocation, m)).ToList();
             var scriptFiles = project.ScriptFiles.Select(
@@ -75,6 +93,7 @@ namespace Reko.Core.Serialization
                 ArchitectureName = project.Programs.Select(p => p.Architecture.Name).Distinct().SingleOrDefault(),
                 PlatformName = project.Programs.Select(p => p.Platform.Name).Distinct().SingleOrDefault(),   
                 InputFiles = inputFiles,
+                AssemblerFiles = assemblerFiles,
                 MetadataFiles = metadataFiles,
                 ScriptFiles = scriptFiles,
             };
@@ -91,6 +110,8 @@ namespace Reko.Core.Serialization
                 User = new UserData_v4
                 {
                     Loader = program.User.Loader,
+                    RawEntryPoint = program.User.Loader == "raw" && program.EntryPoints.Count == 1
+                        ? program.EntryPoints.Keys[0].ToString() : null,
                     Procedures = program.User.Procedures
                         .Select(up => SerializeUserProcedure(up.Value))
                         .ToList(),
@@ -202,7 +223,7 @@ namespace Reko.Core.Serialization
             return new IndirectJump_v4
             {
                 InstructionAddress = de.Key.ToString(),
-                TableAddress = de.Value.Address.ToString(),
+                TableAddress = de.Value.Table?.Address.ToString(),
                 IndexRegister = de.Value.IndexRegister?.Name,
             };
         }
@@ -212,6 +233,7 @@ namespace Reko.Core.Serialization
             return new JumpTable_v4
             {
                 TableAddress = de.Key.ToString(),
+                Size = (int) de.Value.Size,
                 Destinations = de.Value.Addresses.Select(a => a.ToString()).ToArray(),
             };
         }

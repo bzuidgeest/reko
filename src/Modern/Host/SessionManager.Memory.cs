@@ -106,6 +106,9 @@ public sealed partial class SessionManager
                         : Constant.Create(register.DataType, Convert.ToUInt64(value.Value, 16)));
                 }).ToList();
             break;
+        case "jumpTable":
+            ApplyJumpTable(program, ParseMappedAddress(program, edit.Address!), edit.JumpTable);
+            break;
         case "callSite":
             var call = ParseAddress(program, edit.Address!);
             program.User.Calls[call] = new UserCallData { Address = call, NoReturn = edit.Flag };
@@ -589,6 +592,7 @@ public sealed partial class SessionManager
         renderer.Finish();
         return new InstructionInfo(instruction.Address.ToString(), bytes, string.Concat(renderer.Parts.Select(part => part.Text)),
             renderer.Parts, program.Procedures.TryGetValue(instruction.Address, out var procedure) ? procedure.Name : null,
-            instruction.InstructionClass.HasFlag(InstrClass.Call));
+            instruction.InstructionClass.HasFlag(InstrClass.Call), UserDeclarations.GetComment(program, instruction.Address),
+            instruction.InstructionClass.HasFlag(InstrClass.JumpInd));
     }
 }

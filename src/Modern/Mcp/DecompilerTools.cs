@@ -12,7 +12,7 @@ public sealed partial class DecompilerTools(HostClient client)
     public Task<SessionInfo[]> ListSessions(CancellationToken cancellationToken) =>
         client.ListSessionsAsync(cancellationToken);
 
-    [McpServerTool(Name = "reko_save_project"), Description("Save a session as a .dcproject using the current revision. Omit path to save to the session's project file; the session's own project file may be overwritten, but inputs of other sessions and the host session store cannot.")]
+    [McpServerTool(Name = "reko_save_project"), Description("Save a session as a .dcproject using the current revision. Assembler programs retain their source references, architecture and load address. Omit path to save to the session's project file; the session's own project file may be overwritten, but inputs of other sessions and the host session store cannot.")]
     public Task<SavedProject> SaveProject(Guid sessionId, long expectedRevision, string? path = null, CancellationToken cancellationToken = default) =>
         client.SaveProjectAsync(new(sessionId, path, expectedRevision), cancellationToken);
 
@@ -54,7 +54,7 @@ public sealed partial class DecompilerTools(HostClient client)
         long? expectedRevision = null, string[]? addresses = null, SearchView view = SearchView.Default, CancellationToken cancellationToken = default) =>
         client.FindReferencesAsync(new(sessionId, programId, address, offset, count, expectedRevision, addresses, view), cancellationToken);
 
-    [McpServerTool(Name = "reko_project_details"), Description("List project programs including selected archive fragments, metadata and script input files.")]
+    [McpServerTool(Name = "reko_project_details"), Description("List project programs including assembler sources and load addresses, selected archive fragments, metadata and script input files.")]
     public Task<ProjectDetails> ProjectDetails(Guid sessionId, CancellationToken cancellationToken) =>
         client.GetProjectDetailsAsync(sessionId, cancellationToken);
 
@@ -148,7 +148,7 @@ public sealed partial class DecompilerTools(HostClient client)
         CancellationToken cancellationToken = default) =>
         client.MarkStringsAsync(new(sessionId, programId, addresses, new(characters, layout), expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_read_disassembly"), Description("Decode up to 200 instructions at an architecture-specific address. Follow nextAddress to continue. Requires unchanged referenced inputs after host restart.")]
+    [McpServerTool(Name = "reko_read_disassembly"), Description("Decode up to 200 instructions including user annotations and indirect jump flags at an architecture-specific address. Follow nextAddress to continue. Requires unchanged referenced inputs after host restart.")]
     public Task<DisassemblyPage> ReadDisassembly(Guid sessionId, Guid programId, string address, int count = 100,
         long? expectedRevision = null, CancellationToken cancellationToken = default) =>
         client.GetDisassemblyAsync(new(sessionId, programId, address, count, expectedRevision), cancellationToken);
@@ -240,7 +240,11 @@ public sealed partial class DecompilerTools(HostClient client)
         CancellationToken cancellationToken) =>
         client.SetDeclarationAsync(new(sessionId, programId, address, text, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_set_comment"), Description("Set or, with an empty text, remove the user comment at an address. Listings show it at once; decompiled code shows it after the analysis is restarted. Requires the current revision.")]
+    [McpServerTool(Name = "reko_get_comment"), Description("Read the shared disassembly annotation or code comment at an address and its revision.")]
+    public Task<CommentInfo> GetComment(Guid sessionId, Guid programId, string address, CancellationToken cancellationToken) =>
+        client.GetCommentAsync(new(sessionId, programId, address), cancellationToken);
+
+    [McpServerTool(Name = "reko_set_comment"), Description("Set or, with an empty text, remove the shared disassembly annotation or code comment at an address. Listings show it at once; decompiled code shows it after the analysis is restarted. Requires the current revision.")]
     public Task<SessionInfo> SetComment(Guid sessionId, Guid programId, string address, string? text, long expectedRevision,
         CancellationToken cancellationToken) =>
         client.SetCommentAsync(new(sessionId, programId, address, text, expectedRevision), cancellationToken);

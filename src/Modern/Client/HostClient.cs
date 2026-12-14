@@ -121,6 +121,12 @@ public sealed class HostClient
         CallAsync<InstructionRegisterValues>("disassembly.register-values", request, token);
     public Task<SessionInfo> SetInstructionRegisterValuesAsync(SetInstructionRegisterValuesRequest request, CancellationToken token = default) =>
         CallAsync<SessionInfo>("disassembly.set-register-values", request, token);
+    public Task<JumpTableInfo> GetJumpTableAsync(AddressRequest request, CancellationToken token = default) =>
+        CallAsync<JumpTableInfo>("disassembly.jump-table", request, token);
+    public Task<JumpTableEntry[]> PreviewJumpTableAsync(PreviewJumpTableRequest request, CancellationToken token = default) =>
+        CallAsync<JumpTableEntry[]>("disassembly.preview-jump-table", request, token);
+    public Task<SessionInfo> SetJumpTableAsync(SetJumpTableRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("disassembly.set-jump-table", request, token);
     public Task<CallSiteInfo> GetCallSiteAsync(AddressRequest request, CancellationToken token = default) =>
         CallAsync<CallSiteInfo>("disassembly.call-site", request, token);
     public Task<SessionInfo> SetCallSiteAsync(SetCallSiteRequest request, CancellationToken token = default) =>

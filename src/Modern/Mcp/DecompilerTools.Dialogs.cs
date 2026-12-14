@@ -103,6 +103,20 @@ public sealed partial class DecompilerTools
         long expectedRevision, CancellationToken cancellationToken) =>
         client.SetInstructionRegisterValuesAsync(new(sessionId, programId, address, values, expectedRevision), cancellationToken);
 
+    [McpServerTool(Name = "reko_get_jump_table"), Description("Read an indirect jump's table, available index registers, pointer size and session revision.")]
+    public Task<JumpTableInfo> GetJumpTable(Guid sessionId, Guid programId, string address, CancellationToken cancellationToken) =>
+        client.GetJumpTableAsync(new(sessionId, programId, address), cancellationToken);
+
+    [McpServerTool(Name = "reko_preview_jump_table"), Description("Decode 1 to 1024 entries without editing. Entry size is in bytes. Supply relativeBase for signed offsets, otherwise read architecture code pointers. Returns ordered destinations with their first instructions.")]
+    public Task<JumpTableEntry[]> PreviewJumpTable(Guid sessionId, Guid programId, string address, string tableAddress,
+        int entrySize, int count, long expectedRevision, CancellationToken cancellationToken, string? relativeBase = null) =>
+        client.PreviewJumpTableAsync(new(sessionId, programId, address, tableAddress, entrySize, count, relativeBase, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_set_jump_table"), Description("Set an indirect jump's table address, index register, entry size in bytes and ordered destination addresses (duplicates allowed). Pass null to remove. Restart analysis to rescan an already scanned jump.")]
+    public Task<SessionInfo> SetJumpTable(Guid sessionId, Guid programId, string address, JumpTableDefinition? table,
+        long expectedRevision, CancellationToken cancellationToken) =>
+        client.SetJumpTableAsync(new(sessionId, programId, address, table, expectedRevision), cancellationToken);
+
     [McpServerTool(Name = "reko_get_call_site"), Description("Check whether an instruction is a call and read its no-return flag and revision.")]
     public Task<CallSiteInfo> GetCallSite(Guid sessionId, Guid programId, string address, CancellationToken cancellationToken) =>
         client.GetCallSiteAsync(new(sessionId, programId, address), cancellationToken);

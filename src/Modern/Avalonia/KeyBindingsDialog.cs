@@ -39,6 +39,7 @@ public sealed class PaneShortcut : CommunityToolkit.Mvvm.ComponentModel.Observab
     public static PaneShortcut MemoryGo { get; } = new(nameof(MemoryGo), "Memory address", "Go to address", "Enter");
     public static PaneShortcut MemoryCopy { get; } = new(nameof(MemoryCopy), "Memory", "Copy", "Ctrl+C");
     public static PaneShortcut MarkType { get; } = new(nameof(MarkType), "Memory", "Mark type", "Ctrl+T");
+    public static PaneShortcut EditAnnotation { get; } = new(nameof(EditAnnotation), "Disassembly", "Edit annotation", "Ctrl+Shift+A");
     public static PaneShortcut CopyInstruction { get; } = new(nameof(CopyInstruction), "Disassembly", "Copy instruction", "Ctrl+C");
     public static PaneShortcut ImportOpen { get; } = new(nameof(ImportOpen), "Imports", "Go to address", "Enter");
     public static PaneShortcut FileSave { get; } = new(nameof(FileSave), "Text editor", "Save file", "Ctrl+S");

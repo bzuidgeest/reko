@@ -114,8 +114,10 @@ change polling. The UI reconnects and resynchronizes after a host restart.
 - **File > Open assembler file** assembles a source file for an architecture
   that provides an assembler; the dialog lists only those architectures. The
   default load address is `0C00:0000` for segmented architectures and `00100000`
-  otherwise. Assembled sessions cannot be saved as `.dcproject` files because the
-  engine's project loader does not load assembler inputs.
+  otherwise. **Save** and **Save As** store a project-relative reference to the
+  source in a `.dcproject` file, along with its architecture, load address and
+  program edits. Reopening the project assembles the current source, so keep
+  the source file with the project and the assembler plugin installed.
 - **File > Save** (Ctrl+S) writes the session's project file, opening Save As the
   first time; **Save As** (Ctrl+Shift+S) chooses a new file. A session opened from
   a project may overwrite that file, which also folds pending input edits into
@@ -129,11 +131,13 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   imports, call graph and output documents. Expanding a scanned segment loads its
   procedures in pages of 200 and a **Global variables** node when typed globals
   exist. Opening a procedure shows source (or disassembly after a scan);
-  segments open the memory view; and the platform node opens program
-  properties.
-- **Program properties** edits the platform, output file policy, scanning and
-  analysis heuristics and the on-load OllyScript before analysis starts. Changes
-  are shared, persisted and saved in projects.
+  segments open the memory view. Open an architecture or platform node to
+  inspect **Program properties**.
+- **Program properties** edits processor options, platform settings, output file
+  policy, scanning and analysis heuristics and the on-load OllyScript. Assembly
+  output can include addresses, instruction bytes and canonical rendering.
+  Changes are shared and saved in projects. After analysis starts, the dialog
+  is read-only until you restart analysis.
 - **Load symbols** can detect a configured source, use a selected source or
   inspect an assembly installed in the host engine directory for a public
   `ISymbolSource` with a parameterless constructor. The bundled sources are
@@ -206,8 +210,23 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   (Ctrl+T, Hungarian notation such as `i32`, `pch` or `ab`, where arrays span
   the selection), Edit signature at a procedure start, Find selected pattern,
   Find what points here and Text encoding. Disassembly commands are Copy, Open
-  in new window, Register values at the instruction and Mark call as
-  terminating.
+  in new window, Register values, Mark call as terminating, Edit annotation
+  and Jump table.
+  - **Edit annotation** (Ctrl+Shift+A) edits the same comment shown in the
+    listing. Shift+Enter adds a line. Save empty text to clear it. MCP reads
+    annotations through `reko_read_disassembly` or `reko_get_comment` and
+    edits them with `reko_set_comment`.
+  - For an indirect jump, choose **Jump table**, enter the table address,
+    index register, entry size and count (1–1,024). Leave the base blank for
+    architecture-specific code pointers or supply a base for signed offsets.
+    **Preview** shows the destinations and their first instructions. **Save**
+    records the resolved addresses in order, including duplicates. **Remove**
+    restores automatic detection. Restart analysis after changing an already
+    scanned jump.
+  - MCP clients use `reko_get_jump_table` for the register choices and revision,
+    `reko_preview_jump_table` to decode entries and `reko_set_jump_table` with
+    a table containing `tableAddress`, `indexRegister`, `entrySize` (bytes)
+    and `destinations` (address strings), or a null table to remove it.
   - Marking a procedure after a scan scans it immediately; before scanning it
     seeds the scan. It is unavailable after decompilation finishes because
     restarting analysis is not yet available.
@@ -247,8 +266,12 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   such as **Scripting** for output shared with other clients.
 - Source, procedure, disassembly, memory, and resource documents load bounded pages.
   Use **Load next page** or **More** in the procedure list to continue.
-- **File > Open raw image** asks for architecture, platform, base address, and
-  entry point. **File > Open** also accepts Reko XML project files.
+- **File > Open raw image** asks for architecture, platform, base address and
+  entry point. It offers the same processor presets and platform choices as
+  **Program properties**. For example, real-mode x86 has an 8087 emulation
+  setting and AmigaOS offers Kickstart versions with library lists. PIC model
+  selection requires the Microchip Crownking database. **File > Open** also
+  accepts Reko XML project files.
 - **Cancel** requests cooperative cancellation. **Reset Layout** restores the
   initial central layout while retaining its open document tabs.
 
@@ -294,10 +317,11 @@ JSON-RPC substitute.
 - `reko_set_analysis_options`, `reko_scan`, `reko_next_phase`, `reko_decompile`, `reko_restart_analysis`, `reko_get_job`, `reko_cancel_job`
 - `reko_code_view`, `reko_read_code_view`, `reko_locate_in_code_view`, `reko_sync_code_view`
 - `reko_read_procedure_code`, `reko_read_globals_code`, `reko_read_listing`, `reko_read_control_flow_graph`
-- `reko_get_declaration`, `reko_check_declaration`, `reko_set_declaration`, `reko_set_comment`, `reko_set_block_label`
+- `reko_get_declaration`, `reko_check_declaration`, `reko_set_declaration`, `reko_get_comment`, `reko_set_comment`, `reko_set_block_label`
 - `reko_list_procedures`, `reko_get_procedure`, `reko_rename_procedure`, `reko_mark_procedure`, `reko_mark_procedures`
 - `reko_get_procedure_settings`, `reko_edit_procedure`, `reko_check_signature`, `reko_edit_procedure_signature`, `reko_set_debug_trace`
 - `reko_get_register_values`, `reko_set_register_values`, `reko_get_instruction_register_values`, `reko_set_instruction_register_values`
+- `reko_get_jump_table`, `reko_preview_jump_table`, `reko_set_jump_table`
 - `reko_get_call_site`, `reko_set_call_site`, `reko_find_references`
 - `reko_list_outputs`, `reko_read_output`
 - `reko_memory_map`, `reko_image_map`, `reko_read_memory`, `reko_dump_memory`, `reko_search_memory`, `reko_read_disassembly`
@@ -324,6 +348,23 @@ array and repeat with the same path until the host returns a session.
 Each field has a string offset, dataType, name and description. The preview
 and symbol listings are transient. Segment layout is read-only. Avalonia
 fonts, colors and shortcuts are local to the GUI.
+
+For assembler projects, use `reko_open_assembler` and `reko_save_project` with
+the current session revision. Reopen the saved `.dcproject` with
+`reko_open_binary`. Each assembled program in `reko_project_details` includes
+its source `path`, `assemblerArchitecture` and `assemblerLoadAddress`.
+
+Use `reko_list_formats` to discover processor and platform settings before
+`reko_open_raw`. For an existing program, read `reko_program_properties` and
+pass its current revision and unchanged properties to `reko_set_program_properties`.
+Both write tools accept `processorOptions` and `platformOptions` as maps of
+setting names to string values, for example `{"Emulate8087":"false"}` on
+`x86-real-16`. A model preset provides a map of values you can customize.
+Omit a map to preserve existing settings on the same platform. The optional
+`assemblyOutput` object on `reko_set_program_properties` accepts the booleans
+`showAddresses`, `showBytes` and `renderCanonically`. The host validates choices
+against its configuration. The effect of each choice depends on the processor
+or platform plugin.
 
 Use `reko_list_diagnostics` with a `sessionId` to read diagnostics and
 `consoleOutput` by source, including before a job starts. The optional
@@ -445,7 +486,7 @@ the host separately and attach the MCP adapter using the shared endpoint/token.
 - `Tests`: real loopback NetMQ, MCP process, and headless Avalonia integration.
 
 The host accepts absolute paths to recognized binaries, explicit raw images,
-and Reko XML projects with multiple programs. Managed and native plugin
+assembler sources and Reko XML projects with multiple programs. Managed and native plugin
 resolution uses the existing command-line bundle. End-to-end coverage includes
 ELF64, raw x86-32/x86-64, and multi-program projects. The format catalog lists
 configured identifiers, not a certification of every loader, native plugin,

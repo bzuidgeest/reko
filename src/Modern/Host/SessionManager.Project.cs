@@ -111,9 +111,19 @@ public sealed partial class SessionManager
                 && ProjectPersister.ConvertToAbsoluteLocation(projectLocation, value) is { } absolute
                 && comparer.Equals(Path.GetFullPath(absolute.FilesystemPath), edit.Path);
             var relative = Path.GetRelativePath(directory, edit.Path);
+            int RemoveProgram()
+            {
+                int index = project.InputFiles.FindIndex(item => Matches(item.Location, item.Filename));
+                if (index < 0)
+                    return project.AssemblerFiles.RemoveAll(item => Matches(null, item.Filename));
+                project.InputFiles.RemoveAt(index);
+                foreach (var source in project.AssemblerFiles)
+                    if (source.BeforeInput > index) --source.BeforeInput;
+                return 1;
+            }
             var changed = (edit.Kind, edit.Add) switch
             {
-                (ProjectInputKind.Binary, false) => project.InputFiles.RemoveAll(item => Matches(item.Location, item.Filename)),
+                (ProjectInputKind.Binary, false) => RemoveProgram(),
                 (ProjectInputKind.Metadata, false) => project.MetadataFiles.RemoveAll(item => Matches(item.Location, item.Filename)),
                 (ProjectInputKind.Script, false) => project.ScriptFiles.RemoveAll(item => Matches(item.Location, item.Filename)),
                 (ProjectInputKind.Binary, true) => Add(project.InputFiles, new DecompilerInput_v5 { Location = relative }),
@@ -328,8 +338,6 @@ public sealed partial class SessionManager
             if (!string.Equals(Path.GetExtension(path), ".dcproject", StringComparison.OrdinalIgnoreCase))
                 throw new RequestException("InvalidPath", "Save projects with the .dcproject extension.");
             CheckRevision(session, request.ExpectedRevision);
-            if (session.Info.IsAssembled)
-                throw new RequestException("UnsupportedProject", "Reko project files cannot reference assembler sources; the engine's project loader does not load assembler inputs.");
             inPlace = PathComparer.Equals(path, session.Request.Path);
             if (sessions.Values.Any(item => (item != session || !inPlace) && item.InputHashes.ContainsKey(path)))
                 throw new RequestException("InputInUse", "Save to a new project file, not an input referenced by another open session.");

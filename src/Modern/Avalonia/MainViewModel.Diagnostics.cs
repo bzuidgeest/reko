@@ -116,7 +116,10 @@ public sealed partial class MainViewModel
         {
             await LoadMemoryAsync(session, program, target.Address!);
             if (target.Kind == DiagnosticKind.JumpTable)
+            {
                 Status = $"Jump table at {target.Vector ?? "unknown"} ({target.Architecture}, stride {target.Stride})";
+                if (dialogs is not null) await EditJumpTableAsync(session, program, target.Address!, target);
+            }
         }
     }
 }

@@ -77,7 +77,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var item in preferences?.Data.RecentInputs ?? []) RecentInputs.Add(item);
         OpenRawCommand = Command(OpenRawAsync, () => chooseRawOptions is not null);
         SaveProjectCommand = Command(() => SaveAsync(forceChoose: false),
-            () => SelectedSession is { IsAssembled: false } session && (session.ProjectPath is not null || chooseProjectPath is not null));
+            () => SelectedSession is { } session && (session.ProjectPath is not null || chooseProjectPath is not null));
         RefreshCommand = Command(async () => await ApplyStateAsync(await client.GetStateAsync(token)), () => true);
         DecompileCommand = Command(DecompileAsync, () => SelectedSession is { AnalysisStage: not AnalysisStage.Completed } && activeJob is null);
         ScanCommand = Command(ScanAsync, () => SelectedSession is { JobId: null, AnalysisStage: AnalysisStage.Initial });
@@ -542,7 +542,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var updated = items.FirstOrDefault(item => item.Id == document.SessionId);
             if (updated is not null && updated.Revision != document.Revision
-                && state.Sessions.First(item => item.Session.Id == updated.Id).Job?.State == JobState.Completed
+                && (state.Sessions.First(item => item.Session.Id == updated.Id).Job?.State == JobState.Completed
+                    || updated.JobId is null && document.Descriptor?.Kind is "memory" or "disassembly")
                 && document.Reload is { } reload)
                 await reload(updated);
         }
@@ -858,7 +859,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             node.Children.Add(category);
             return category;
         }
-        Category($"Architecture: {properties.ArchitectureDescription}", "Architecture", properties, properties.Architecture);
+        var input = details.Programs.First(item => item.Id == program.Id);
+        var architectureHint = input.AssemblerArchitecture is null ? properties.Architecture
+            : $"Assembler: {input.AssemblerArchitecture} at {input.AssemblerLoadAddress}\n{input.Path}";
+        Category($"Architecture: {properties.ArchitectureDescription}", "Architecture", properties, architectureHint);
         Category($"Platform: {properties.PlatformDescription}", "Platform", properties, properties.Platform);
         var segmentRoot = Category("Segments", "Segments");
         MemoryRegions.Clear();
@@ -1183,8 +1187,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             .Select(row => $"{row.Address}  {string.Join(" ", row.Bytes.Select(value => value.ToString("X2"))),-47}  " +
                 new string(row.Bytes.Select(value => value is >= 32 and < 127 ? (char)value : '.').ToArray())));
 
-    private static string FormatDisassembly(DisassemblyPage page) => string.Join(Environment.NewLine, page.Items.Select(instruction =>
-        $"{instruction.Address}  {Convert.ToHexString(instruction.Bytes),-24} {instruction.Text}"));
+    private static string FormatDisassembly(DisassemblyPage page) =>
+        string.Join(Environment.NewLine, page.Items.Select(FormatInstruction));
+
+    private static string FormatInstruction(InstructionInfo instruction) =>
+        $"{instruction.Address}  {Convert.ToHexString(instruction.Bytes),-24} {instruction.Text}" +
+        (instruction.Annotation is { } text ? "  ; " + text.ReplaceLineEndings(Environment.NewLine + "; ") : "");
 
     private async Task DisassemblyAsync()
     {

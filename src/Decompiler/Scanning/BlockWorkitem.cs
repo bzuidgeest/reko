@@ -537,7 +537,8 @@ namespace Reko.Scanning
             }
             else
             {
-                if (g.Target is MemoryAccess mem && mem.EffectiveAddress is Constant)
+                if (g.Target is MemoryAccess mem && mem.EffectiveAddress is Constant
+                    && !program.User.IndirectJumps.ContainsKey(ric.Address))
                 {
                     // jmp [address]
                     site = state.OnBeforeCall(this.stackReg!, 0);
@@ -1032,7 +1033,6 @@ namespace Reko.Scanning
                 var te = DiscoverTableExtent(addrSwitch, xfer);
                 if (te is null)
                 {
-                    var navigator = eventListener.CreateJumpTableNavigator(program, this.arch, addrSwitch, null, 0);
                     return false;
                 }
 

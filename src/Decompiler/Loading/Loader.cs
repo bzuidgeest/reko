@@ -103,7 +103,14 @@ namespace Reko.Loading
             var program = asm.Assemble(addrLoad, asmFileLocation.GetFilename(), new StreamReader(new MemoryStream(image), Encoding.UTF8));
             program.Name = asmFileLocation.GetFilename();
             program.Location = asmFileLocation;
-            program.Platform = platform;
+            program.AssemblerArchitecture = program.Architecture.Name;
+            program.User.LoadAddress = addrLoad.DataType is null ? asm.StartAddress : addrLoad;
+            program.User.Processor = program.Architecture.Name;
+            if (platform is not null)
+            {
+                program.Platform = platform;
+                program.User.Environment = platform.Name;
+            }
             foreach (var sym in asm.ImageSymbols)
             {
                 program.ImageSymbols[sym.Address!] = sym;

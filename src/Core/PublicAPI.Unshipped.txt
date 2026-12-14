@@ -6933,6 +6933,8 @@ Reko.Core.Program.IncludeDirectory.set -> void
 Reko.Core.Program.InductionVariables.get -> System.Collections.Generic.Dictionary<Reko.Core.Expressions.Identifier!, Reko.Core.LinearInductionVariable!>!
 Reko.Core.Program.InterceptedCalls.get -> System.Collections.Generic.Dictionary<Reko.Core.Address!, Reko.Core.ExternalProcedure!>!
 Reko.Core.Program.Intrinsics.get -> System.Collections.Generic.Dictionary<string!, System.Collections.Generic.Dictionary<Reko.Core.Types.FunctionType!, Reko.Core.IntrinsicProcedure!>!>!
+Reko.Core.Program.AssemblerArchitecture.get -> string?
+Reko.Core.Program.AssemblerArchitecture.set -> void
 Reko.Core.Program.Location.get -> Reko.Core.ImageLocation!
 Reko.Core.Program.Location.set -> void
 Reko.Core.Program.ModifyUserGlobal(Reko.Core.IProcessorArchitecture! arch, Reko.Core.Address! address, Reko.Core.Serialization.SerializedType! dataType, string! name) -> Reko.Core.UserGlobal!
@@ -7222,7 +7224,9 @@ Reko.Core.Serialization.ArrayType_v1.Length -> int
 Reko.Core.Serialization.AssemblerFile_v3
 Reko.Core.Serialization.AssemblerFile_v3.Assembler -> string?
 Reko.Core.Serialization.AssemblerFile_v3.AssemblerFile_v3() -> void
+Reko.Core.Serialization.AssemblerFile_v3.BeforeInput -> int
 Reko.Core.Serialization.AssemblerFile_v3.Filename -> string?
+Reko.Core.Serialization.AssemblerFile_v3.User -> Reko.Core.Serialization.UserData_v4?
 Reko.Core.Serialization.BlockLabel_v1
 Reko.Core.Serialization.BlockLabel_v1.BlockLabel_v1() -> void
 Reko.Core.Serialization.BlockLabel_v1.Location -> string?
@@ -7389,6 +7393,7 @@ Reko.Core.Serialization.Json.JsonWriter.WriteListContents<T>(System.Collections.
 Reko.Core.Serialization.JumpTable_v4
 Reko.Core.Serialization.JumpTable_v4.Destinations -> string![]?
 Reko.Core.Serialization.JumpTable_v4.JumpTable_v4() -> void
+Reko.Core.Serialization.JumpTable_v4.Size -> int
 Reko.Core.Serialization.JumpTable_v4.TableAddress -> string?
 Reko.Core.Serialization.MemberPointer_v1
 Reko.Core.Serialization.MemberPointer_v1.DeclaringClass -> Reko.Core.Serialization.TypeReference_v1?
@@ -7696,6 +7701,7 @@ Reko.Core.Serialization.UserData_v4.IndirectJumps -> System.Collections.Generic.
 Reko.Core.Serialization.UserData_v4.JumpTables -> System.Collections.Generic.List<Reko.Core.Serialization.JumpTable_v4!>!
 Reko.Core.Serialization.UserData_v4.LoadAddress -> string?
 Reko.Core.Serialization.UserData_v4.Loader -> string?
+Reko.Core.Serialization.UserData_v4.RawEntryPoint -> string?
 Reko.Core.Serialization.UserData_v4.OnLoadedScript -> Reko.Core.Serialization.Script_v2?
 Reko.Core.Serialization.UserData_v4.OutputFilePolicy -> string?
 Reko.Core.Serialization.UserData_v4.PlatformOptions -> Reko.Core.Serialization.PlatformOptions_v4?

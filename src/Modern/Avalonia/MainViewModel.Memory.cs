@@ -158,9 +158,24 @@ public sealed partial class MainViewModel
 
     private static void SetInstructions(MemoryDocument document, DisassemblyPage page)
     {
+        var selected = document.SelectedInstruction?.Address;
         document.Instructions.Clear();
         foreach (var instruction in page.Items) document.Instructions.Add(instruction);
+        document.SelectedInstruction = page.Items.FirstOrDefault(item => item.Address == selected);
         document.Disassembly = FormatDisassembly(page);
+    }
+
+    private async Task EditJumpTableAsync(SessionInfo session, ProgramInfo program, string address, DiagnosticTarget? hint = null)
+    {
+        var info = await client.GetJumpTableAsync(new(session.Id, program.Id, address), token);
+        var edit = await Dialogs.EditJumpTableAsync(info, hint, (table, size, count, basis) =>
+            client.PreviewJumpTableAsync(new(session.Id, program.Id, address, table, size, count, basis, info.Revision), token));
+        if (edit is null) return;
+        await client.SetJumpTableAsync(new(session.Id, program.Id, address, edit.Table, info.Revision), token);
+        await ApplyStateAsync(await client.GetStateAsync(token));
+        Status = $"Updated jump table for {address}." +
+            (session.AnalysisStage == AnalysisStage.Initial ? "" : " Restart analysis to rescan this jump.");
+        AppendActivity(Status);
     }
 
     private void WireMemoryDocument(MemoryDocument document, ProgramInfo program)
@@ -273,8 +288,21 @@ public sealed partial class MainViewModel
         bool HasInstruction() => document.SelectedInstruction is not null;
         document.CopyInstructionCommand = Command(() => Dialogs.SetClipboardTextAsync(string.Join(Environment.NewLine,
             document.Instructions.SkipWhile(item => item != document.SelectedInstruction).Take(1)
-                .Select(item => $"{item.Address}  {Convert.ToHexString(item.Bytes),-24} {item.Text}"))),
+                .Select(FormatInstruction))),
             () => HasInstruction() && dialogs is not null);
+        document.EditAnnotationCommand = Command(async () =>
+        {
+            var session = Latest(document);
+            var annotation = await client.GetCommentAsync(new(session.Id, program.Id, document.SelectedInstruction!.Address), token);
+            var text = await Dialogs.EditCommentAsync($"Edit annotation at {annotation.Address}", annotation.Text);
+            if (text is null || text.Trim() == (annotation.Text ?? "")) return;
+            await client.SetCommentAsync(new(session.Id, program.Id, annotation.Address, text, annotation.Revision), token);
+            await ApplyStateAsync(await client.GetStateAsync(token));
+            Status = $"Updated annotation at {annotation.Address}.";
+            AppendActivity(Status);
+        }, () => HasInstruction() && dialogs is not null);
+        document.JumpTableCommand = Command(() => EditJumpTableAsync(Latest(document), program, document.SelectedInstruction!.Address),
+            () => document.SelectedInstruction?.IsIndirectJump == true && dialogs is not null);
         document.InstructionRegistersCommand = Command(async () =>
         {
             var instruction = document.SelectedInstruction!;
@@ -309,6 +337,8 @@ public sealed partial class MainViewModel
         document.InstructionChanged = () =>
         {
             document.CopyInstructionCommand?.NotifyCanExecuteChanged();
+            document.EditAnnotationCommand?.NotifyCanExecuteChanged();
+            document.JumpTableCommand?.NotifyCanExecuteChanged();
             document.InstructionRegistersCommand?.NotifyCanExecuteChanged();
             document.CallSiteCommand?.NotifyCanExecuteChanged();
             document.OpenTargetInNewWindowCommand?.NotifyCanExecuteChanged();

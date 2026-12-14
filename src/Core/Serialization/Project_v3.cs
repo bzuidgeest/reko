@@ -58,6 +58,14 @@ namespace Reko.Core.Serialization
 
         [XmlElement("assembler")]
         public string? Assembler;
+
+        [XmlElement("user")]
+        public UserData_v4? User;
+
+        // Preserve the program order even though XML stores binaries and sources separately.
+        [XmlAttribute("beforeInput")]
+        [DefaultValue(-1)]
+        public int BeforeInput = -1;
     }
 
     public class Annotation_v3

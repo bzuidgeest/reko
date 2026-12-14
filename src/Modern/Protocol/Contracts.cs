@@ -85,7 +85,7 @@ public sealed record OutputRequest(Guid SessionId, Guid OutputId, int Offset = 0
 
 public sealed record ProgramInfo(Guid Id, string Name, string Architecture);
 public sealed record ProgramDetails(Guid Id, string Name, string Architecture, string Platform, string Path,
-    string[]? ArchiveFragments = null);
+    string[]? ArchiveFragments = null, string? AssemblerArchitecture = null, string? AssemblerLoadAddress = null);
 public sealed record ProjectDetails(Guid SessionId, string InputPath, IReadOnlyList<ProgramDetails> Programs,
     IReadOnlyList<string> MetadataFiles, IReadOnlyList<string> ScriptFiles, long Revision);
 public enum ProjectInputKind { Binary, Metadata, Script }
@@ -242,7 +242,14 @@ public sealed record DisassemblyRequest(Guid SessionId, Guid ProgramId, string A
 // Kind is "mnemonic", "text", "address" or "procedure"; Target is the referenced address for navigable parts.
 public sealed record InstructionPart(string Text, string Kind, string? Target = null);
 public sealed record InstructionInfo(string Address, byte[] Bytes, string Text, IReadOnlyList<InstructionPart>? Parts = null,
-    string? Label = null, bool IsCall = false);
+    string? Label = null, bool IsCall = false, string? Annotation = null, bool IsIndirectJump = false);
+
+public sealed record JumpTableDefinition(string TableAddress, string IndexRegister, int EntrySize, string[] Destinations);
+public sealed record JumpTableInfo(string Address, int PointerSize, string[] Registers, JumpTableDefinition? Table, long Revision);
+public sealed record PreviewJumpTableRequest(Guid SessionId, Guid ProgramId, string Address, string TableAddress,
+    int EntrySize, int Count, string? RelativeBase, long ExpectedRevision);
+public sealed record JumpTableEntry(string Address, string Instruction);
+public sealed record SetJumpTableRequest(Guid SessionId, Guid ProgramId, string Address, JumpTableDefinition? Table, long ExpectedRevision);
 public sealed record DisassemblyPage(IReadOnlyList<InstructionInfo> Items, string? NextAddress, long Revision);
 public sealed record FormatCatalog(IReadOnlyList<string> Architectures, IReadOnlyList<string> Platforms,
     IReadOnlyDictionary<string, ProcessorSettings>? ProcessorSettings = null,

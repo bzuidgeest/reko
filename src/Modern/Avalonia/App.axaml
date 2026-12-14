@@ -446,14 +446,21 @@
                 <ContextMenu>
                   <MenuItem Header="Copy" Command="{Binding CopyInstructionCommand}" />
                   <MenuItem Header="Open in new window" Command="{Binding OpenTargetInNewWindowCommand}" />
+                  <MenuItem Header="Edit annotation..." Command="{Binding EditAnnotationCommand}" />
+                  <MenuItem Header="Jump table..." Command="{Binding JumpTableCommand}" />
                   <MenuItem Header="Register values..." Command="{Binding InstructionRegistersCommand}" />
                   <MenuItem Header="Mark call as terminating..." Command="{Binding CallSiteCommand}" />
                 </ContextMenu>
               </ListBox.ContextMenu>
-              <ListBox.KeyBindings><KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.CopyInstruction}}" Command="{Binding CopyInstructionCommand}" /></ListBox.KeyBindings>
+              <ListBox.KeyBindings>
+                <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.CopyInstruction}}" Command="{Binding CopyInstructionCommand}" />
+                <KeyBinding Gesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.EditAnnotation}}" Command="{Binding EditAnnotationCommand}" />
+              </ListBox.KeyBindings>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="protocol:InstructionInfo">
                   <StackPanel>
+                    <TextBlock Text="{Binding Annotation}" IsVisible="{Binding Annotation, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               TextWrapping="Wrap" Foreground="MediumSeaGreen" />
                     <TextBlock Text="{Binding Label, StringFormat='{}{0}:'}" IsVisible="{Binding Label, Converter={x:Static ObjectConverters.IsNotNull}}"
                                Foreground="Orange" />
                     <StackPanel Orientation="Horizontal" Spacing="10">

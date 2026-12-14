@@ -59,7 +59,8 @@ public sealed partial class SessionManager
         var programs = engine.Project.Programs.Select((program, index) =>
             new ProgramDetails(session.Info.Programs[index].Id, program.Name, program.Architecture.Name,
                 program.Platform.Name, program.Location.FilesystemPath,
-                program.Location.HasFragments ? program.Location.Fragments : null)).ToArray();
+                program.Location.HasFragments ? program.Location.Fragments : null, program.AssemblerArchitecture,
+                program.AssemblerArchitecture is null ? null : program.User.LoadAddress?.ToString())).ToArray();
         return new ProjectDetails(session.Info.Id, session.Info.InputPath, programs,
             engine.Project.MetadataFiles.Select(file => file.Location?.FilesystemPath)
                 .OfType<string>().ToArray(),
@@ -146,7 +147,8 @@ public sealed partial class SessionManager
             else
             {
                 try { input = loader.Load(location); }
-                catch (Exception exception) when (isProjectFile && exception is InvalidOperationException or ApplicationException or BadImageFormatException)
+                catch (Exception exception) when (isProjectFile && exception is InvalidOperationException or ApplicationException or BadImageFormatException
+                    or IOException or NotSupportedException or FormatException)
                 {
                     throw new RequestException("LoadFailed", $"The project could not be loaded: {exception.Message}");
                 }
@@ -235,6 +237,7 @@ public sealed partial class SessionManager
                 session.Info = session.Info with
                 {
                     Programs = programs,
+                    IsAssembled = project.Programs.Any(program => program.AssemblerArchitecture is not null),
                     ProjectPath = session.Info.ProjectPath ?? (isProjectFile ? session.Request.Path : null)
                 };
                 session.InputHashes = hashes;
@@ -498,7 +501,8 @@ public sealed partial class SessionManager
         return ReadMemory(session, program, ParseAddress(program, request.Address) + request.Offset, request.Count);
     });
 
-    private static MemoryChunk ReadMemory(Session session, Reko.Core.Program program, Address address, int count)
+    private static (ByteMemoryArea Memory, ulong Offset, ulong SegmentOffset, ulong Remaining) StoredBytes(
+        Reko.Core.Program program, Address address)
     {
         if (!program.SegmentMap.TryFindSegment(address, out var segment))
             throw new RequestException("InvalidAddress", "The address is not in a mapped memory region.");
@@ -510,6 +514,12 @@ public sealed partial class SessionManager
             throw new RequestException("InvalidAddress", "No stored bytes exist at this address.");
         var remaining = Math.Min((ulong) memory.Bytes.Length - offset,
             (ulong) segment.ContentSize - segmentOffset);
+        return (memory, offset, segmentOffset, remaining);
+    }
+
+    private static MemoryChunk ReadMemory(Session session, Reko.Core.Program program, Address address, int count)
+    {
+        var (memory, offset, segmentOffset, remaining) = StoredBytes(program, address);
         var length = (int) Math.Min((ulong) count, remaining);
         if (length == 0)
             throw new RequestException("InvalidAddress", "No stored bytes exist at this address.");

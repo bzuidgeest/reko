@@ -125,6 +125,9 @@ namespace Reko.Core.Serialization
         [XmlElement("address")]
         public string? LoadAddress;
 
+        [XmlElement("rawEntryPoint")]
+        public string? RawEntryPoint;
+
         [XmlElement("loader")]
         public string? Loader;
 
@@ -220,6 +223,10 @@ namespace Reko.Core.Serialization
     {
         [XmlAttribute("tableAddress")]
         public string? TableAddress;
+
+        [XmlAttribute("size")]
+        [DefaultValue(0)]
+        public int Size;
 
         [XmlElement("dst")]
         public string[]? Destinations;

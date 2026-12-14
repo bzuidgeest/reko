@@ -380,6 +380,12 @@ namespace Reko.Core
         public ImageLocation Location { get; set; }
 
         /// <summary>
+        /// Architecture whose assembler produced this program from the source at
+        /// <see cref="Location"/>. Null for binary inputs.
+        /// </summary>
+        public string? AssemblerArchitecture { get; set; }
+
+        /// <summary>
         /// All the image locations that the loader was aware of.
         /// </summary>
         /// <remarks>

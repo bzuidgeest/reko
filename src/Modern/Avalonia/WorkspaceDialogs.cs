@@ -27,6 +27,8 @@ public interface IWorkspaceDialogs
     Task<string?> PromptAsync(string title, string label, string initial);
     Task<string?> MarkTypeAsync(string hint, Func<string, Task<DeclarationCheck>> check);
     Task<string?> EditDeclarationAsync(string hint, string? text, Func<string, Task<DeclarationCheck>> check);
+    Task<JumpTableEdit?> EditJumpTableAsync(JumpTableInfo info, DiagnosticTarget? hint,
+        Func<string, int, int, string?, Task<JumpTableEntry[]>> preview);
     Task<string?> EditCommentAsync(string hint, string? text);
     Task<ConfirmResult> ConfirmAsync(string title, string message);
     Task<ProgramPropertiesEdit?> EditProgramPropertiesAsync(ProgramProperties properties, bool editable);
@@ -89,6 +91,10 @@ public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
     public Task<StringSearchOptions?> FindStringsAsync(IReadOnlyList<string> recentAreas, IReadOnlyList<MemoryRegionInfo> segments,
         Func<string, Task<SearchAreaCheck>> checkArea) =>
         new FindStringsDialog(recentAreas, segments, checkArea).ShowDialog<StringSearchOptions?>(owner);
+
+    public Task<JumpTableEdit?> EditJumpTableAsync(JumpTableInfo info, DiagnosticTarget? hint,
+        Func<string, int, int, string?, Task<JumpTableEntry[]>> preview) =>
+        new JumpTableDialog(info, hint, preview).ShowDialog<JumpTableEdit?>(owner);
 
     public Task<string?> EditCommentAsync(string hint, string? text) =>
         new CommentDialog(hint, text).ShowDialog<string?>(owner);

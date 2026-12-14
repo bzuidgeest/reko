@@ -203,7 +203,8 @@ namespace Reko.Core.Serialization
         public Project LoadProject(Project_v5 sp)
         {
             if (string.IsNullOrWhiteSpace(sp.ArchitectureName))
-                sp.ArchitectureName = GuessProjectProcessorArchitecture(project.Location, sp.InputFiles);
+                sp.ArchitectureName = GuessProjectProcessorArchitecture(project.Location, sp.InputFiles)
+                    ?? sp.AssemblerFiles.FirstOrDefault()?.Assembler;
             if (string.IsNullOrWhiteSpace(sp.ArchitectureName))
                 throw new ApplicationException("Missing <arch> in project file. Please specify.");
             if (string.IsNullOrWhiteSpace(sp.PlatformName))
@@ -213,23 +214,33 @@ namespace Reko.Core.Serialization
             this.arch = arch ?? throw new ApplicationException(
                     string.Format("Unknown architecture '{0}' in project file.",
                         sp.ArchitectureName ?? "(null)"));
-            var env = cfgSvc.GetEnvironment(sp.PlatformName!);
-            if (env is null)
-                throw new ApplicationException(
-                    string.Format("Unknown operating environment '{0}' in project file.",
-                        sp.PlatformName ?? "(null)"));
-            this.platform = env.Load(Services, arch);
+            this.platform = LoadPlatform(cfgSvc, sp.PlatformName, arch);
             this.project.LoadedMetadata = this.platform.CreateMetadata();
             var typelibs = sp.MetadataFiles.Select(m => VisitMetadataFile(m));
-            var programs = sp.InputFiles.Select(s => VisitInputFile(s));
+            var sources = sp.AssemblerFiles.ToLookup(s => s.BeforeInput < 0
+                ? sp.InputFiles.Count : Math.Min(s.BeforeInput, sp.InputFiles.Count));
             var scripts = sp.ScriptFiles
                 .Select(s => VisitScriptFile(s))
                 .OfType<ScriptFile>();
-            sp.AssemblerFiles.Select(s => VisitAssemblerFile(s));
             project.MetadataFiles.AddRange(typelibs);
             project.ScriptFiles.AddRange(scripts);
-            project.Programs.AddRange(programs);
+            for (int i = 0; i <= sp.InputFiles.Count; ++i)
+            {
+                foreach (var source in sources[i])
+                    project.Programs.Add(VisitAssemblerFile(source));
+                if (i < sp.InputFiles.Count)
+                    project.Programs.Add(VisitInputFile(sp.InputFiles[i]));
+            }
             return this.project;
+        }
+
+        private IPlatform LoadPlatform(IConfigurationService configuration, string? name, IProcessorArchitecture processor)
+        {
+            if (string.IsNullOrEmpty(name) || name == "default")
+                return new DefaultPlatform(Services, processor);
+            var definition = configuration.GetEnvironment(name)
+                ?? throw new ApplicationException($"Unknown operating environment '{name}' in project file.");
+            return definition.Load(Services, processor);
         }
 
         private string? GuessProjectProcessorArchitecture(ImageLocation projectLocation, IEnumerable<DecompilerInput_v5> inputs)
@@ -305,6 +316,7 @@ namespace Reko.Core.Serialization
                 {
                     Location = binLocation,
                     LoaderName = sUser.Loader,
+                    EntryPoint = sUser.RawEntryPoint is { } entry ? new EntryPointDefinition { Address = entry } : null,
                     ArchitectureName = archName,
                     ArchitectureOptions = archOptions,
                     PlatformName = platform,
@@ -564,7 +576,7 @@ namespace Reko.Core.Serialization
                     listAddrDst.Add(addrDst);
                 }
             }
-            return new ImageMapVectorTable(addr, listAddrDst.ToArray(), 0);
+            return new ImageMapVectorTable(addr, listAddrDst.ToArray(), Math.Max(0, sTable.Size));
         }
 
         private UserGlobal? LoadUserGlobal(GlobalDataItem_v2 sGlobal)
@@ -804,11 +816,39 @@ namespace Reko.Core.Serialization
         }
 
         /// <summary>
-        /// TODO
+        /// Assemble a project-relative source file and restore its per-program edits.
         /// </summary>
         public Program VisitAssemblerFile(AssemblerFile_v3 sAsmFile)
         {
-            throw new NotImplementedException("return loader.AssembleExecutable(sAsmFile.Filename, sAsmFile.Assembler, null);");
+            if (string.IsNullOrWhiteSpace(sAsmFile.Filename))
+                throw new BadImageFormatException("Missing assembler source filename.");
+            var location = ImageLocation.FromUri(ConvertToAbsolutePath(project.Location.FilesystemPath, sAsmFile.Filename)!);
+            var user = sAsmFile.User;
+            var name = sAsmFile.Assembler ?? user?.Processor?.Name ?? arch?.Name
+                ?? throw new BadImageFormatException("Missing assembler architecture.");
+            var configuration = Services.RequireService<IConfigurationService>();
+            var options = XmlOptions.LoadIntoDictionary(user?.Processor?.Options, StringComparer.OrdinalIgnoreCase);
+            var processor = configuration.GetArchitecture(name, options)
+                ?? throw new BadImageFormatException($"Unknown assembler architecture '{name}'.");
+            processor.LoadUserOptions(options);
+            var environment = user?.PlatformOptions?.Name ?? platform?.Name;
+            var target = LoadPlatform(configuration, environment, processor);
+            Address address;
+            if (user?.LoadAddress is { } text)
+            {
+                if (!processor.TryParseAddress(text, out address))
+                    throw new BadImageFormatException($"Invalid {name} assembler load address '{text}'.");
+            }
+            else if (!processor.TryParseAddress("0C00:0000", out address) && !processor.TryParseAddress("00100000", out address))
+                throw new BadImageFormatException($"Missing {name} assembler load address.");
+            var program = loader.AssembleExecutable(location, processor.CreateAssembler(null), target, address);
+            if (user is not null)
+                LoadUserData(user, program, program.User, project.Location);
+            else
+                program.EnvironmentMetadata = project.LoadedMetadata;
+            program.EnsureDirectoryNames(location);
+            ProgramLoaded?.Invoke(this, program);
+            return program;
         }
     }
 }

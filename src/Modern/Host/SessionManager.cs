@@ -50,7 +50,7 @@ public sealed partial class SessionManager : IAsyncDisposable
     // A user edit replayed at the analysis stage at which it was made, so rebuilt engines match the original.
     private sealed record StagedEdit(AnalysisStage Stage, string Kind, Guid ProgramId, string? Address = null,
         Guid? ProcedureId = null, string? Text = null, string? EndAddress = null, bool Flag = false,
-        RegisterValue[]? Values = null, ProcedureUserEdit? Procedure = null, string? Block = null);
+        RegisterValue[]? Values = null, ProcedureUserEdit? Procedure = null, string? Block = null, JumpTableDefinition? JumpTable = null);
     private sealed record ProcedureUserEdit(string Name, string? Signature, bool Decompile, bool Allocator, bool Terminates,
         bool IsAlloca, string? VarargsParser);
     private sealed record ProgramPropertyEdit(string Platform, string? OutputFilePolicy, string[] Heuristics,
