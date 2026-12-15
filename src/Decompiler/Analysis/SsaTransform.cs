@@ -193,21 +193,13 @@ namespace Reko.Analysis
         /// </summary>
         public void RemoveOrphanedBasicBlocks()
         {
-            var orphans = ssa.Procedure.ControlGraph.Blocks
-                .Where(b => b.Pred.Count == 0 && b != b.Procedure.EntryBlock)
-                .ToHashSet();
+            // A terminating call can disconnect a whole loop. Its back edge
+            // still provides a predecessor even though entry can no longer reach it.
+            var cfg = ssa.Procedure.ControlGraph;
+            var orphans = cfg.Blocks.ToHashSet();
+            orphans.ExceptWith(new DfsIterator<Block>(cfg).PreOrder(ssa.Procedure.EntryBlock));
             if (orphans.Count == 0)
                 return;
-            var wl = WorkList.Create(ssa.Procedure.ControlGraph.Blocks.Except(orphans));
-            while (wl.TryGetWorkItem(out var item))
-            {
-                var allPredsOrphan = item.Pred.All(p => orphans.Contains(p));
-                if (allPredsOrphan && item != item.Procedure.EntryBlock)
-                {
-                    orphans.Add(item);
-                    wl.AddRange(item.Succ.Where(s => !orphans.Contains(s)));
-                }
-            }
 
             foreach (var stm in ssa.Procedure.Statements)
             {
@@ -226,7 +218,6 @@ namespace Reko.Analysis
                     stm.Instruction = new PhiAssignment(phi.Dst, newArgs);
                 }
             }
-            var cfg = ssa.Procedure.ControlGraph;
 
             foreach (var orphan in orphans)
             {
@@ -254,7 +245,6 @@ namespace Reko.Analysis
                     orphan.Procedure = null!;
                 }
             }
-            orphans.Count.ToString();
         }
 
         /// <summary>

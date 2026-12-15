@@ -214,8 +214,19 @@ namespace Reko.Scanning
         private Block? FallenThroughNextBlock(Address addr)
         {
             var cont = scanner.FindContainingBlock(addr);
-            if (cont is null || cont == blockCur)
+            if (cont == blockCur)
                 return null;
+            if (cont is null)
+            {
+                // Relocations can split one real-mode image into overlapping segments.
+                // Keep the original CS:IP when execution falls into the next slice.
+                if (addr.Selector is null || addr <= ric!.Address ||
+                    !program.SegmentMap.TryFindSegment(ric.Address, out var current) ||
+                    !program.SegmentMap.TryFindSegment(addr, out var next) ||
+                    current.Address.ToLinear() + current.Size != next.Address.ToLinear() ||
+                    !next.IsExecutable || next.MemoryArea != current.MemoryArea)
+                    return null;
+            }
             return BlockFromAddress(ric!.Address, addr, blockCur!.Procedure, state);
         }
 

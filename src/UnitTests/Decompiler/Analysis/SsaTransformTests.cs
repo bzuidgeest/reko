@@ -3497,6 +3497,25 @@ proc_exit:
         }
 
         [Test]
+        public void Ssa_RemovesDisconnectedLoopAfterTerminatingCall()
+        {
+            var proc = Given_Procedure("main", m =>
+            {
+                m.Label("body");
+                m.Call("fn", 4);
+                m.Label("deadLoop");
+                m.BranchIf(m.Eq0(r1), "deadLoop");
+                m.Return();
+            });
+            Given_ProcedureFlow("fn", p => new ProcedureFlow(p) { TerminatesProcess = true });
+
+            When_RunSsaTransform();
+
+            Assert.AreEqual(0, proc.ExitBlock.Pred.Count);
+            Assert.AreEqual(3, proc.ControlGraph.Blocks.Count, "Only entry, body and exit should remain.");
+        }
+
+        [Test]
         public void SsaFpuCallDefsShouldBeIds()
         {
             var arch = new FakeArchitecture(sc);

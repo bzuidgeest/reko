@@ -391,6 +391,28 @@ namespace Reko.UnitTests.Decompiler.Scanning
             Assert.AreEqual(4, program.Procedures.Count);
         }
 
+        [TestCase(AccessMode.ReadExecute, 1)]
+        [TestCase(AccessMode.Read, 0)]
+        public void Scanner_RealModeFallthroughAcrossSegmentBoundary(AccessMode access, int expectedReturns)
+        {
+            BuildX86RealTest(m =>
+            {
+                m.i86();
+                for (int i = 0; i < 16; ++i)
+                    m.Inc(m.ax);
+                m.Retf();
+            });
+            var memory = program.SegmentMap.Segments.Values.Single().MemoryArea;
+            program.SegmentMap.AddSegment(new ImageSegment("next", Address.SegPtr(0x0C01, 0), memory, access));
+
+            scan.ScanImage();
+
+            var proc = program.Procedures.Values.Single();
+            Assert.AreEqual(expectedReturns, proc.ExitBlock.Pred.Count);
+            if (expectedReturns != 0)
+                Assert.AreEqual("0C00:0010", proc.ExitBlock.Pred.Single().Statements.Last().Address.ToString());
+        }
+
         [Test]
         public void Scanner_RepeatUntilBlock()
         {
