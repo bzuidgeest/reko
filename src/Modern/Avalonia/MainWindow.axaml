@@ -89,24 +89,29 @@
         <MenuItem Header="_About Decompiler..." Tag="About" Command="{Binding AboutCommand}" />
       </MenuItem>
     </Menu>
-    <Border Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Padding="6">
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button Classes="compact" Content="Open..." Command="{Binding OpenCommand}" />
-        <Button Classes="compact" Content="Save" Command="{Binding SaveProjectCommand}" />
-        <Button Classes="compact" Content="Restart" Command="{Binding RestartCommand}" ToolTip.Tip="Restart the analysis, keeping user edits" />
-        <Button Classes="compact" Content="Next phase" Command="{Binding NextPhaseCommand}" ToolTip.Tip="{Binding NextPhaseText}" />
-        <Button Classes="compact" Content="Finish" Command="{Binding DecompileCommand}" ToolTip.Tip="Finish decompilation (F5)" />
-        <Button Classes="compact" Content="Cancel" Command="{Binding CancelCommand}" />
-        <Separator />
-        <Button Classes="compact" Content="Memory View" Command="{Binding MemoryCommand}" />
-        <Button Classes="compact" Content="Code" Command="{Binding OpenProcedureCommand}" />
-        <Button Classes="compact" Content="Find..." Command="{Binding ShowSearchCommand}" />
-        <TextBlock Text="{Binding SelectedSession.InputPath}" VerticalAlignment="Center" Margin="12,0" Opacity="0.6"
-                   MaxWidth="500" TextTrimming="CharacterEllipsis" />
+    <Border Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource ShellDivider}"
+            Background="{DynamicResource ShellBar}" Padding="6,2,6,4">
+      <StackPanel x:Name="MainToolbar" Classes="toolbar" AutomationProperties.Name="Main toolbar">
+        <Button Tag="Open" Command="{Binding OpenCommand}" AutomationProperties.Name="Open">
+          <PathIcon Foreground="{DynamicResource FolderInk}" Data="M0 1H6L8 3H14V6H16L13 15H0Z M1.5 2.5V10L3 6H12.5V4.5H7.4L5.4 2.5Z M2 13.5H12L14 7.5H4Z" />
+        </Button>
+        <Button Tag="SaveProject" Command="{Binding SaveProjectCommand}" AutomationProperties.Name="Save project">
+          <PathIcon Foreground="{DynamicResource FileInk}" Data="M0 0H12L16 4V16H0Z M1.5 1.5V14.5H3V8H13V14.5H14.5V4.6L11.4 1.5H11V6H4V1.5Z M5.5 1.5V4.5H9.5V1.5Z M4.5 9.5V14.5H11.5V9.5Z" />
+        </Button>
+        <Border Width="1" Height="18" Margin="5,0" Background="{DynamicResource ShellDivider}" />
+        <Button Tag="Restart" Command="{Binding RestartCommand}" AutomationProperties.Name="Restart analysis">
+          <PathIcon Foreground="{DynamicResource RunInk}" Data="M1 0L3.2 2.2A7.8 7.8 0 1 1 0.4 9H2.4A5.8 5.8 0 1 0 4.6 3.6L7 6H1Z" />
+        </Button>
+        <Button Tag="NextPhase" Command="{Binding NextPhaseCommand}" AutomationProperties.Name="Next phase">
+          <PathIcon Foreground="{DynamicResource StepInk}" Data="M0 0L11 7V9L0 16Z M2 3.5V12.5L9 8Z M13 0H15V16H13Z" />
+        </Button>
+        <Button Tag="Decompile" Command="{Binding DecompileCommand}" AutomationProperties.Name="Finish decompilation">
+          <PathIcon Foreground="{DynamicResource RunInk}" Data="M2 0L15 8L2 16Z" />
+        </Button>
       </StackPanel>
     </Border>
     <DockControl Grid.Row="2" Layout="{Binding Layout}" />
-    <Border Grid.Row="3" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}" Padding="10,6">
+    <Border Grid.Row="3" Background="{DynamicResource ShellBar}" Padding="10,4">
       <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" />
         <TextBlock Grid.Column="1" Text="{Binding PhaseText}" Margin="12,0" Opacity="0.75" AutomationProperties.Name="Analysis phase" />

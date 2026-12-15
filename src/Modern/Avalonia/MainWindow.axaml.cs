@@ -41,11 +41,25 @@ public partial class MainWindow : Window
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
-        if (model is not null) model.RecentInputs.CollectionChanged -= RecentInputsChanged;
+        if (model is not null)
+        {
+            model.RecentInputs.CollectionChanged -= RecentInputsChanged;
+            model.PropertyChanged -= OnWorkspaceChanged;
+        }
         model = DataContext as MainViewModel;
-        if (model is not null) model.RecentInputs.CollectionChanged += RecentInputsChanged;
+        if (model is not null)
+        {
+            model.RecentInputs.CollectionChanged += RecentInputsChanged;
+            model.PropertyChanged += OnWorkspaceChanged;
+        }
         UpdateRecentMenu();
         ApplyShortcuts();
+    }
+
+    private void OnWorkspaceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.NextPhaseText))
+            UpdateToolbarTips();
     }
 
     private void RecentInputsChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateRecentMenu();

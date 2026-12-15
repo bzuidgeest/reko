@@ -5,8 +5,16 @@
              x:Class="Reko.Modern.Avalonia.App"
              RequestedThemeVariant="Dark">
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme DensityStyle="Compact">
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#9882EB" ChromeLow="#1E1F23" ChromeMediumLow="#25262B"
+                               ChromeMedium="#303137" ChromeHigh="#3B3D45" AltHigh="#1D1E22" BaseHigh="#F1F1F4" />
+        <ColorPaletteResources x:Key="Light" Accent="#6952BC" ChromeLow="#F8F8FB" ChromeMediumLow="#F1F1F6"
+                               ChromeMedium="#E8E8EF" ChromeHigh="#DCDCE5" BaseHigh="#24242C" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
     <DockFluentTheme />
+    <StyleInclude Source="Shell.axaml" />
     <Style Selector="ListBox.disassembly">
       <Setter Property="FontFamily" Value="monospace" />
     </Style>
@@ -29,10 +37,13 @@
   <Application.DataTemplates>
     <DataTemplate DataType="{x:Type vm:ProjectTool}" x:DataType="vm:ProjectTool">
       <Grid RowDefinitions="Auto,*,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="4" Margin="6">
-          <Button Classes="compact" Content="Open..." Command="{Binding Workspace.OpenCommand}" />
-          <Button Classes="compact" Content="Refresh" Command="{Binding Workspace.RefreshCommand}" />
-          <Button Classes="compact" Content="Collapse" Command="{Binding Workspace.CollapseProjectCommand}" />
+        <StackPanel Classes="toolbar" Margin="4,2" AutomationProperties.Name="Project toolbar">
+          <Button Command="{Binding Workspace.CollapseProjectCommand}" AutomationProperties.Name="Collapse all" ToolTip.Tip="Collapse all">
+            <PathIcon Data="M0 0H12V2H2V12H0Z M4 4H16V16H4Z M5.5 5.5V14.5H14.5V5.5Z M7 9.25H13V10.75H7Z" />
+          </Button>
+          <Button Command="{Binding Workspace.EditSegmentCommand}" AutomationProperties.Name="Edit segment" ToolTip.Tip="Edit segment…">
+            <PathIcon Foreground="{DynamicResource StepInk}" Data="M0 1H13V4H11.5V2.5H1.5V12H5V13.5H0Z M3 4H9V5.5H3Z M3 7H7V8.5H3Z M6 16L7 12L13 6L16 9L10 15Z M8 13L9 14L14 9L13 8Z" />
+          </Button>
         </StackPanel>
         <TreeView Classes="browser" Grid.Row="1" ItemsSource="{Binding Workspace.ProjectNodes}"
                   SelectedItem="{Binding Workspace.SelectedProjectNode}"
@@ -662,7 +673,7 @@
       </Grid>
     </DataTemplate>
     <DataTemplate DataType="{x:Type vm:SourceDocument}" x:DataType="vm:SourceDocument">
-      <Grid RowDefinitions="*,Auto">
+      <Grid RowDefinitions="*,Auto" Background="{DynamicResource DockSurfaceEditorBrush}">
         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
           <vm:CodeViewControl Lines="{Binding Lines}" SelectedIndex="{Binding SelectedLine}" SelectionAnchor="{Binding SelectionAnchor}"
                               Margin="4" AutomationProperties.Name="{Binding Title}" />

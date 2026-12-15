@@ -1,0 +1,94 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="DockSurfaceWorkbenchBrush">#25262B</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfacePanelBrush">#1E1F23</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceSidebarBrush">#1E1F23</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceEditorBrush">#1E1F23</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceHeaderBrush">#25262B</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceHeaderActiveBrush">#574691</SolidColorBrush>
+          <SolidColorBrush x:Key="DockTabActiveBackgroundBrush">#574691</SolidColorBrush>
+          <SolidColorBrush x:Key="DockTabActiveIndicatorBrush">#B6A1FA</SolidColorBrush>
+          <SolidColorBrush x:Key="DockDocumentTabStripBackgroundBrush">#25262B</SolidColorBrush>
+          <SolidColorBrush x:Key="DockDocumentContentBorderBrush">#3F4049</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSplitterIdleBrush">#3F4049</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellBar">#25262B</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellDivider">#484950</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellHover">#41434C</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellPressed">#514977</SolidColorBrush>
+          <SolidColorBrush x:Key="FolderInk">#F5C974</SolidColorBrush>
+          <SolidColorBrush x:Key="FileInk">#C2ADFF</SolidColorBrush>
+          <SolidColorBrush x:Key="StepInk">#86C9FF</SolidColorBrush>
+          <SolidColorBrush x:Key="RunInk">#79D69C</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="DockSurfaceWorkbenchBrush">#F6F6FA</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfacePanelBrush">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceSidebarBrush">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceEditorBrush">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceHeaderBrush">#F6F6FA</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSurfaceHeaderActiveBrush">#E3DAFF</SolidColorBrush>
+          <SolidColorBrush x:Key="DockTabActiveBackgroundBrush">#E3DAFF</SolidColorBrush>
+          <SolidColorBrush x:Key="DockTabActiveIndicatorBrush">#6750AD</SolidColorBrush>
+          <SolidColorBrush x:Key="DockDocumentTabStripBackgroundBrush">#F6F6FA</SolidColorBrush>
+          <SolidColorBrush x:Key="DockDocumentContentBorderBrush">#CDCDD6</SolidColorBrush>
+          <SolidColorBrush x:Key="DockSplitterIdleBrush">#CDCDD6</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellBar">#F6F6FA</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellDivider">#CDCDD6</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellHover">#E4E5ED</SolidColorBrush>
+          <SolidColorBrush x:Key="ShellPressed">#DAD3FA</SolidColorBrush>
+          <SolidColorBrush x:Key="FolderInk">#986000</SolidColorBrush>
+          <SolidColorBrush x:Key="FileInk">#6542B2</SolidColorBrush>
+          <SolidColorBrush x:Key="StepInk">#1266AD</SolidColorBrush>
+          <SolidColorBrush x:Key="RunInk">#158145</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI, Inter, Noto Sans, Liberation Sans, sans-serif" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="Menu#CommandsMenu">
+    <Setter Property="Background" Value="{DynamicResource ShellBar}" />
+    <Setter Property="Padding" Value="4,1" />
+  </Style>
+  <Style Selector="Menu#CommandsMenu > MenuItem">
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="StackPanel.toolbar">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource ShellBar}" />
+  </Style>
+  <Style Selector="StackPanel.toolbar > Button">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="5" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="StackPanel.toolbar > Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ShellHover}" />
+  </Style>
+  <Style Selector="StackPanel.toolbar > Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ShellPressed}" />
+  </Style>
+  <Style Selector="StackPanel.toolbar > Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+  <Style Selector="StackPanel.toolbar PathIcon">
+    <Setter Property="Width" Value="16" />
+    <Setter Property="Height" Value="16" />
+  </Style>
+</Styles>

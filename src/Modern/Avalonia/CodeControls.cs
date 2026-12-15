@@ -378,6 +378,8 @@ public sealed class FlowGraphControl : Control
     private Dictionary<string, Rect> layout = [];
     private Size extent;
 
+    public FlowGraphControl() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+
     static FlowGraphControl()
     {
         AffectsMeasure<FlowGraphControl>(GraphProperty, ZoomProperty);

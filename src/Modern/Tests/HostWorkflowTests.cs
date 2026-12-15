@@ -56,6 +56,15 @@ public sealed class HostWorkflowTests
             var dialogs = new WindowDialogs(window);
             var open = window.KeyBindings.Single(b => b.Gesture.ToString() == "Ctrl+Shift+O");
             Assert.That(open.Command, Is.SameAs(model.OpenCommand));
+            var toolbar = window.FindControl<StackPanel>("MainToolbar")!;
+            var buttons = toolbar.Children.OfType<Button>().ToArray();
+            Assert.That(buttons.Select(b => b.Command), Is.EqualTo(new object[]
+            {
+                model.OpenCommand, model.SaveProjectCommand, model.RestartCommand, model.NextPhaseCommand, model.DecompileCommand
+            }));
+            Assert.That(buttons.All(b => b.Content is PathIcon && ToolTip.GetTip(b) is string), Is.True);
+            Assert.That(ToolTip.GetTip(buttons[0]), Is.EqualTo("Open (Ctrl+Shift+O)"));
+            Assert.That(ToolTip.GetTip(buttons[3]), Is.EqualTo("Scan program (F10)"));
             Assert.That(window.KeyBindings.Any(b => b.Gesture.ToString() == "Ctrl+O"), Is.False);
             Window Active()
             {

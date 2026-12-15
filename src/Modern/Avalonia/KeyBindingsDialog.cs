@@ -79,6 +79,20 @@ public partial class MainWindow
             binding[!KeyBinding.CommandProperty] = item[!MenuItem.CommandProperty];
             KeyBindings.Add(binding);
         }
+        UpdateToolbarTips();
+    }
+
+    private void UpdateToolbarTips()
+    {
+        foreach (var button in MainToolbar.Children.OfType<Button>())
+        {
+            var id = (string) button.Tag!;
+            var action = id == "NextPhase" && model is not null
+                ? model.NextPhaseText.Replace("_", "")
+                : global::Avalonia.Automation.AutomationProperties.GetName(button);
+            var gesture = shortcuts.GetValueOrDefault(id, defaults[id]);
+            ToolTip.SetTip(button, gesture.Length == 0 ? action : $"{action} ({gesture})");
+        }
     }
 
     private async void BindingsClicked(object? sender, RoutedEventArgs e)

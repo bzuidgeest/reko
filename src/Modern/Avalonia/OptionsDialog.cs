@@ -69,6 +69,9 @@ public partial class MainWindow
 // Custom-drawn views share the same style lifetime as the docked and floating controls.
 public abstract class StyledView : Control
 {
+    // Custom renderers choose foreground brushes at draw time, independently of the themed background.
+    protected StyledView() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+
     public static readonly StyledProperty<Dictionary<string, PaneStyle>?> PaletteProperty =
         AvaloniaProperty.Register<StyledView, Dictionary<string, PaneStyle>?>("Palette");
     private readonly Dictionary<string, IBrush> colors = [];
