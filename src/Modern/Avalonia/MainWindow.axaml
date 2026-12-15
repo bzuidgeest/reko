@@ -9,6 +9,7 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto">
     <Menu x:Name="CommandsMenu">
       <MenuItem Header="_File">
+        <MenuItem Header="Shared _projects..." Click="SharedProjectsClicked" IsEnabled="{Binding IsConnected}" />
         <MenuItem Header="_Open..." Tag="Open" Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
         <MenuItem Header="Op_en As (raw image)..." Tag="OpenRaw" Command="{Binding OpenRawCommand}" />
         <MenuItem Header="Open asse_mbler file..." Tag="OpenAssembler" Command="{Binding OpenAssemblerCommand}" />
@@ -24,6 +25,7 @@
         <MenuItem Header="_Refresh sessions" InputGesture="Ctrl+R" Tag="Refresh" Command="{Binding RefreshCommand}" />
         <MenuItem x:Name="RecentFilesMenu" Header="Recent _files" />
         <Separator />
+        <MenuItem Header="Stop shared host and exit..." IsVisible="{Binding IsSharedHost}" IsEnabled="{Binding IsConnected}" Click="StopHostClicked" />
         <MenuItem Header="E_xit" Click="ExitClicked" />
       </MenuItem>
       <MenuItem Header="_Edit">
@@ -111,6 +113,8 @@
       </StackPanel>
     </Border>
     <DockControl Grid.Row="2" Layout="{Binding Layout}" />
+    <TextBlock x:Name="StartupMessage" x:FieldModifier="internal" Grid.Row="2" Margin="24" TextWrapping="Wrap"
+               IsVisible="False" Text="Connecting to the shared Reko host…" />
     <Border Grid.Row="3" Background="{DynamicResource ShellBar}" Padding="10,4">
       <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" />

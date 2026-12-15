@@ -11,17 +11,19 @@ namespace Reko.Modern.Host;
 
 public sealed class RpcServer
 {
-    private sealed record Reply(byte[] Identity, RpcResponse Response);
-    private readonly string endpoint;
+    private sealed record Reply(byte[] Identity, RpcResponse Response, bool Shutdown);
+    private readonly bool shared;
+    public string Endpoint { get; private set; }
     private readonly byte[] tokenHash;
     private readonly SessionManager sessions;
     private readonly EngineRuntime runtime;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public RpcServer(ConnectionOptions connection, SessionManager sessions, EngineRuntime runtime)
+    public RpcServer(ConnectionOptions connection, SessionManager sessions, EngineRuntime runtime, bool shared = false)
     {
         connection.Validate();
-        endpoint = connection.Endpoint;
+        Endpoint = connection.Endpoint;
+        this.shared = shared;
         tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(connection.AccessToken));
         this.sessions = sessions;
         this.runtime = runtime;
@@ -46,7 +48,10 @@ public sealed class RpcServer
         socket.Options.MaxMsgSize = 1024 * 1024;
         try
         {
-            socket.Bind(endpoint);
+            if (shared)
+                Endpoint = $"tcp://127.0.0.1:{socket.BindRandomPort("tcp://127.0.0.1")}";
+            else
+                socket.Bind(Endpoint);
             replies.ReceiveReady += (_, _) =>
             {
                 var reply = replies.Dequeue()
@@ -56,6 +61,11 @@ public sealed class RpcServer
                 message.Append(JsonSerializer.Serialize(reply.Response, WireProtocol.Json));
                 if (!socket.TrySendMultipartMessage(TimeSpan.FromMilliseconds(100), message))
                     Console.Error.WriteLine($"Could not deliver response {reply.Response.RequestId}; the client may have disconnected.");
+                if (reply.Shutdown)
+                {
+                    socket.Options.Linger = TimeSpan.FromSeconds(1);
+                    stop.Cancel();
+                }
             };
             socket.ReceiveReady += (_, _) =>
             {
@@ -95,14 +105,16 @@ public sealed class RpcServer
     {
         var requestId = Guid.Empty;
         RpcResponse response;
+        bool shutdown = false;
         try
         {
             var request = JsonSerializer.Deserialize<RpcRequest>(json, WireProtocol.Json)
                 ?? throw new RequestException("InvalidRequest", "The request must be an object.");
             requestId = request.RequestId;
-            if (request.AccessToken is null || request.AccessToken.Length > 128
+            bool challenge = shared && request.Method == "host.probe";
+            if (!challenge && (request.AccessToken is null || request.AccessToken.Length > 128
                 || !CryptographicOperations.FixedTimeEquals(
-                    SHA256.HashData(Encoding.UTF8.GetBytes(request.AccessToken)), tokenHash))
+                    SHA256.HashData(Encoding.UTF8.GetBytes(request.AccessToken)), tokenHash)))
                 throw new RequestException("Unauthorized", "The host access token is invalid.");
             if (request.Version != WireProtocol.Version)
                 throw new RequestException("UnsupportedVersion", $"This host supports protocol version {WireProtocol.Version}.");
@@ -110,6 +122,10 @@ public sealed class RpcServer
                 throw new RequestException("InvalidRequest", "A nonempty request ID is required.");
             object result = request.Method switch
             {
+                "host.probe" when challenge => HostProof.Sign(tokenHash, Read<HostChallenge>(request).Nonce,
+                    sessions.InstanceId, Environment.ProcessId),
+                "host.shutdown" when shared => Read<HostShutdown>(request).InstanceId == sessions.InstanceId
+                    ? true : throw new RequestException("WrongInstance", "The host instance changed."),
                 "host.info" => new HostInfo(WireProtocol.Version, runtime.DirectoryPath, sessions.InstanceId, EngineVersion),
                 "sessions.open-or-browse" => await sessions.OpenOrBrowseAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
                 "host.symbol-sources" => await sessions.GetSymbolSourcesAsync().WaitAsync(cancellation),
@@ -205,6 +221,7 @@ public sealed class RpcServer
                 _ => throw new RequestException("UnknownMethod", "The requested method is not supported.")
             };
             response = new(WireProtocol.Version, requestId, JsonSerializer.SerializeToElement(result, WireProtocol.Json), null);
+            shutdown = request.Method == "host.shutdown";
         }
         catch (RequestException exception)
         {
@@ -223,7 +240,7 @@ public sealed class RpcServer
             Console.Error.WriteLine($"Request {requestId} failed: {exception}");
             response = Failure(requestId, "EngineError", exception.Message);
         }
-        replies.Enqueue(new(identity, response));
+        replies.Enqueue(new(identity, response, shutdown));
     }
 
     private static readonly string? EngineVersion = typeof(Reko.Core.Program).Assembly

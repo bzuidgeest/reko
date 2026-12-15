@@ -298,3 +298,12 @@ public sealed record CodeViewSyncRequest(Guid SessionId, Guid ProgramId, CodePan
     long? ExpectedRevision = null);
 // The corresponding lines of both panes; Address is the listing line's address and ProcedureId the procedure shown at CodeLine.
 public sealed record CodeViewPosition(int ListingLine, int CodeLine, string? Address, Guid? ProcedureId, string? ProcedureName, long Revision);
+
+public sealed record HostChallenge(Guid Nonce);
+public sealed record HostShutdown(Guid InstanceId);
+public sealed record HostProof(string Signature)
+{
+    public static HostProof Sign(byte[] key, Guid nonce, Guid instance, int pid) =>
+        new(Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(key,
+            System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant($"Reko/{WireProtocol.Version}/{nonce:N}/{instance:N}/{pid}")))));
+}

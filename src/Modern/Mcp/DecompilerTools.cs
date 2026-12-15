@@ -6,7 +6,7 @@ using Reko.Modern.Protocol;
 namespace Reko.Modern.Mcp;
 
 [McpServerToolType]
-public sealed partial class DecompilerTools(HostClient client)
+public sealed partial class DecompilerTools(HostClient client, SharedProjects projects)
 {
     [McpServerTool(Name = "reko_list_sessions"), Description("List binary sessions owned by the connected Reko host.")]
     public Task<SessionInfo[]> ListSessions(CancellationToken cancellationToken) =>
@@ -74,18 +74,18 @@ public sealed partial class DecompilerTools(HostClient client)
         client.PreviewResourceAsync(new(sessionId, programId, resourceId, ExpectedRevision: expectedRevision), cancellationToken);
 
     [McpServerTool(Name = "reko_open_binary"), Description("Open a recognized binary or Reko project at an absolute path on the host. Use reko_open_or_browse for archives. Referenced inputs are not copied; sessions, output and edits are persisted automatically.")]
-    public Task<SessionInfo> OpenBinary(string path, CancellationToken cancellationToken) =>
-        client.OpenBinaryAsync(path, cancellationToken);
+    public async Task<SessionInfo> OpenBinary(string path, CancellationToken cancellationToken) =>
+        projects.Remember(await client.OpenBinaryAsync(path, cancellationToken));
 
     [McpServerTool(Name = "reko_list_formats"), Description("List architecture and platform identifiers, option choices and model presets for reko_open_raw. This is a configuration catalog, not a certification of every installed plugin.")]
     public Task<FormatCatalog> ListFormats(CancellationToken cancellationToken) =>
         client.GetFormatsAsync(cancellationToken);
 
     [McpServerTool(Name = "reko_open_raw"), Description("Open a raw binary with explicit architecture, platform, load address and entry point. Use reko_list_formats for identifiers.")]
-    public Task<SessionInfo> OpenRaw(string path, string architecture, string platform, string loadAddress,
+    public async Task<SessionInfo> OpenRaw(string path, string architecture, string platform, string loadAddress,
         string entryPoint, CancellationToken cancellationToken,
         Dictionary<string, string>? processorOptions = null, Dictionary<string, string>? platformOptions = null) =>
-        client.OpenRawAsync(path, new(architecture, platform, loadAddress, entryPoint, processorOptions, platformOptions), cancellationToken);
+        projects.Remember(await client.OpenRawAsync(path, new(architecture, platform, loadAddress, entryPoint, processorOptions, platformOptions), cancellationToken));
 
     [McpServerTool(Name = "reko_get_state"), Description("Get an atomic host snapshot, including instance ID, event cursor, session revisions, jobs and output metadata. Use this to attach or resynchronize.")]
     public Task<StateSnapshot> GetState(CancellationToken cancellationToken) => client.GetStateAsync(cancellationToken);

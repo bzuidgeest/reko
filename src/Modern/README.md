@@ -54,26 +54,68 @@ one local process per graph refresh. Avalonia draws the returned geometry
 and adds procedure names and addresses. Loading another page cancels obsolete
 layout work. The worker stops the process after 60 seconds.
 
-## Launch the new GUI
+## Start or join a shared workspace
 
-Before the first launch, run **build Modern launch prerequisites** from
-**Terminal > Run Task** to build the engine runtime and modern solution. Run it
-again when changing engine plugins or runtime metadata.
-
-Select **Modern host (GUI only)** in **Run and Debug** to incrementally build
-only the modern solution, then debug the host as it starts Avalonia without
-an MCP adapter. The existing engine runtime is reused; the full engine build
-is not run on each launch.
-
-Use GUI-only debugging when no MCP client is connected. The combined MCP/GUI
-launch requires client-owned stdin/stdout; launching it in an interactive
-terminal lets MCP consume shell commands as protocol messages.
+Build the engine and Modern solution first. In VS Code, run **Terminal > Run Task >
+build Modern launch prerequisites** once and after changing engine plugins or
+metadata. Start **Modern GUI (join or start shared host)** in Run and Debug,
+or launch the GUI from the repository root.
 
 ```sh
-dotnet src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll \
-  --engine-directory "$PWD/src/Drivers/CmdLine/bin/x64/Release/net10.0" \
-  --frontend avalonia
+dotnet src/Modern/Avalonia/bin/Release/net10.0/Reko.Modern.Avalonia.dll
 ```
+
+You can start [MCP](#mcp) first, start the GUI first, or start both at once.
+Leave `REKO_HOST_ENDPOINT` and `REKO_HOST_TOKEN` unset for automatic discovery.
+The first client starts a detached host. Subsequent clients reuse it, including
+after the first client exits. One host serves all projects in the selected store.
+
+- **Shared projects** opens on startup. Choose a project and **Join project**
+  to work on its existing session, or **Open new project** to select a binary or
+  project file. Cancel leaves the workspace open. Return via **File > Shared
+  projects** at any time. The project tree also lists all shared sessions.
+- Opening a file creates a session. Joining uses the existing ID and edits.
+  A GUI's selection, layout and navigation are local. Changes to a shared
+  session are visible to every client.
+- **File > Exit** disconnects just this GUI. **File > Close project** closes
+  the session for everyone and removes its cached state. Save a project before
+  closing it to retain its edits. See [shutdown](#persistence-and-lifecycle)
+  for stopping the shared engine while keeping sessions.
+- For host debugging, stop the background host first. Start **Modern shared
+  host (foreground debugging)**, then start the GUI or MCP normally. The
+  foreground host publishes the same registration and exits on Ctrl+C.
+
+### Host discovery
+
+The default store remains the current user's local application data under
+`Reko/Modern/sessions`. A private sibling `hosts` directory holds one JSON
+registration per normalized store path. It contains a random access token,
+loopback endpoint, protocol version, PID, store and host instance ID.
+Never share the registration. Unix permissions are 0700 on the directory
+and 0600 on registrations. Windows uses a protected current-user ACL inherited
+by registrations. Use a private, local filesystem for these directories.
+
+Clients serialize discovery and startup with a per-store file lock. The
+host separately holds the store's existing single-writer lease and publishes
+its registration atomically after binding a free loopback port. Clients
+check the process and protocol, then verify a fresh challenge signed with
+the registered credential before sending authenticated requests. A stale
+entry for a free store is replaced automatically. A live, incompatible or
+unverified owner blocks startup. Stop that owner or attach explicitly.
+Do not delete lock files while a host is running.
+
+| Optional setting | Purpose |
+| --- | --- |
+| `REKO_ENGINE_DIRECTORY` | Complete command-line runtime for a new host. Defaults to the repository's x64 Release runtime. |
+| `REKO_HOST_PATH` | Absolute path to `Reko.Modern.Host.dll` for another build layout. Defaults to the colocated host or sibling Host build of the same configuration. |
+| `REKO_MODERN_HOME` | Private directory for the registry and default sessions. Set consistently across clients. |
+| `REKO_SESSION_DIRECTORY` | Select an existing or isolated store. All clients using this store must use the same path and registry. |
+
+Use the same settings for shutdown. Existing hosts retain their loaded
+engine until restarted. Independent stores are isolated. A client only
+discovers the host for its configured store.
+
+## Using the GUI
 
 Choose **File > Open**, select a binary, and press **F5** to decompile. The host
 owns the analysis; the Avalonia process only queries it. The new UI uses Avalonia
@@ -83,7 +125,7 @@ graph, and Console below. C source is selected after analysis. Floating panes an
 source, header, disassembly, memory, and resource documents are supported.
 
 Sessions and edits from other clients appear automatically through recoverable
-change polling. The UI reconnects and resynchronizes after a host restart.
+change polling. The UI reconnects and resynchronizes when the same endpoint and credentials return. After a shared host is stopped, relaunch the clients to discover its replacement.
 **Refresh** also fetches a fresh snapshot.
 
 - **Actions** follows the Windows Forms phases. **Next phase** (F10) scans,
@@ -319,34 +361,40 @@ change polling. The UI reconnects and resynchronizes after a host restart.
 
 ## MCP
 
-An MCP client can launch the host with `--frontend mcp`. For example, use this
-stdio server configuration, replacing every `/absolute/path/to/reko` with the
-repository location:
+VS Code has a [workspace stdio configuration](../../.vscode/mcp.json)
+for the **reko** server. Build first, then start the server from the MCP
+client. For another stdio client, replace the absolute paths below.
 
 ```json
 {
   "mcpServers": {
     "reko": {
       "command": "dotnet",
-      "args": [
-        "/absolute/path/to/reko/src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll",
-        "--engine-directory",
-        "/absolute/path/to/reko/src/Drivers/CmdLine/bin/x64/Release/net10.0",
-        "--frontend",
-        "mcp"
-      ]
+      "args": ["/absolute/path/to/reko/src/Modern/Mcp/bin/Release/net10.0/Reko.Modern.Mcp.dll"],
+      "env": {
+        "REKO_ENGINE_DIRECTORY": "/absolute/path/to/reko/src/Drivers/CmdLine/bin/x64/Release/net10.0"
+      }
     }
   }
 }
 ```
 
-Add another `--frontend avalonia` pair to start the GUI alongside MCP, sharing
-the same host sessions. MCP owns stdin/stdout; host and adapter logs go to stderr.
-The MCP adapter uses the official ModelContextProtocol SDK, not a custom
-JSON-RPC substitute.
+The adapter uses the official ModelContextProtocol SDK. Stdin and stdout
+carry only protocol messages. Diagnostics go to stderr. Ask for project
+choices in the conversation, never through the transport.
+
+1. Call `reko_discover_projects` to see the verified host, projects and
+   this adapter's selected session. Present the paths and IDs to the user.
+2. Call `reko_select_session` with the chosen `sessionId`, or open a new
+   project with `reko_open_binary`, `reko_open_or_browse`, `reko_open_raw`
+   or `reko_open_assembler`. A successful open selects its session.
+3. Pass the returned ID explicitly to session tools and use the current
+   revision for edits. Each adapter tracks its own selection. Restarting it
+   clears its selection and leaves the shared sessions intact.
 
 ### MCP tools
 
+- `reko_discover_projects`, `reko_select_session`, `reko_shutdown_host`
 - `reko_list_diagnostics`, `reko_read_project_file`
 - `reko_create_script`, `reko_write_script`, `reko_set_on_load_script`
 - `reko_host_info`, `reko_get_state`, `reko_get_changes`, `reko_list_sessions`
@@ -434,16 +482,15 @@ decompilation. Call `reko_next_phase` to run one Windows Forms phase,
 start over while keeping user edits. `reko_search_memory` with mode
 `Unscanned` lists unscanned fragments. Follow `nextOffset` when reading pages.
 
-## Independently attached clients
+## Explicit endpoint and token attachment
 
-The host accepts only `tcp://127.0.0.1:PORT`, defaulting to port 41417. Every
+Setting either connection variable bypasses discovery. In explicit mode the host accepts only `tcp://127.0.0.1:PORT`, defaulting to port 41417. Every
 request requires a shared token. When launching frontends, the host generates a
 random token and passes it privately through their environment.
 
 For independently launched clients, set `REKO_HOST_TOKEN` to the same private
 random value in each process. It must contain 1-128 characters and must not be
-whitespace. A host without launched frontends requires an explicitly supplied
-token:
+whitespace. An explicit host without launched frontends requires a token.
 
 ```sh
 # Set REKO_HOST_TOKEN securely before these commands.
@@ -512,15 +559,27 @@ with an explicit interrupted-job error. They are not silently resumed. Corrupt
 or unsupported manifests fail startup rather than silently dropping sessions.
 Older Phase 1 output directories without manifests are left alone.
 
-By default, a host with launched frontends exits after all of them exit; a host
-without launched frontends runs until Ctrl+C. Add `--keep-alive` to retain a
-host after launched frontends close. This option requires an explicitly supplied
-`REKO_HOST_TOKEN`, so clients can reconnect instead of losing a random token.
-It does not automatically restart crashed frontends.
+The shared host stays alive when the last GUI or MCP adapter exits.
+To stop it, use **File > Stop shared host and exit**, the VS Code task
+**stop Modern shared host**, or the following command.
 
-An MCP application may forcibly terminate the server process it launched.
-For a host whose lifetime must be independent of that MCP application, launch
-the host separately and attach the MCP adapter using the shared endpoint/token.
+```sh
+dotnet src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll --shutdown
+```
+
+The command checks the registration and waits for the store to be released.
+It never starts a host. For a custom store you can also pass
+`--output-directory PATH`. MCP's `reko_shutdown_host` accepts the current
+`instanceId` from discovery. Only request this on explicit user instruction.
+Shutdown affects **all clients**. It interrupts jobs, preserves session
+manifests and removes the registration. Starting a client again restores
+persisted projects with the same IDs and a fresh host identity and token.
+
+The legacy explicit launcher still accepts `--frontend avalonia` and
+`--frontend mcp`. It exits with its children unless `--keep-alive` and a
+private `REKO_HOST_TOKEN` are supplied. These explicit hosts are outside
+automatic discovery. Stop them with Ctrl+C. Use direct client startup for
+an independently running shared host.
 
 ## Ownership and current limits
 
@@ -587,4 +646,7 @@ workflow; shortcut bindings and named controls support keyboard and accessibilit
 Additional cases cover project save/reopen with edits, native PE imports/resources,
 synchronized memory/history, and bounded paging over a 4 MiB input. Headless
 checks do not replace desktop accessibility or full parity validation.
+Shared host tests launch real background hosts and stdio adapters in private
+temporary stores. They exercise both startup orders, simultaneous launches,
+project selection, client disposal, stale registrations, shutdown and restore.
 No desktop display is required.

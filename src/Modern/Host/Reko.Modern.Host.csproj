@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Protocol/Reko.Modern.Protocol.csproj" />
+    <ProjectReference Include="../Client/Reko.Modern.Client.csproj" />
     <ProjectReference Include="../../Core/Core.csproj" />
     <ProjectReference Include="../../Decompiler/Decompiler.csproj" />
     <PackageReference Include="NetMQ" Version="4.0.4.5" />

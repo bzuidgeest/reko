@@ -40,11 +40,36 @@ public partial class App : Application
             var preferences = new WorkspacePreferences(Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Reko", "Modern", "workspace.json"));
             var window = new MainWindow(preferences);
-            var model = new MainViewModel(new HostClient(ConnectionOptions.FromEnvironment()), window.ChooseBinaryAsync,
-                window.ChooseRawOptionsAsync, window.ChooseProjectPathAsync, preferences, new WindowDialogs(window));
-            window.DataContext = model;
-            window.Opened += async (_, _) => await model.ConnectAsync();
-            window.Closed += (_, _) => model.Dispose();
+            window.StartupMessage.IsVisible = true;
+            var lifetime = new CancellationTokenSource();
+            MainViewModel? model = null;
+            window.Opened += async (_, _) =>
+            {
+                try
+                {
+                    var client = await SharedHost.ConnectAsync(lifetime.Token);
+                    if (lifetime.IsCancellationRequested) return;
+                    model = new MainViewModel(client, window.ChooseBinaryAsync, window.ChooseRawOptionsAsync,
+                        window.ChooseProjectPathAsync, preferences, new WindowDialogs(window));
+                    window.DataContext = model;
+                    window.StartupMessage.IsVisible = false;
+                    await model.ConnectAsync();
+                    if (!SharedHost.Explicit && model.IsConnected && window.IsVisible)
+                        await window.PickProjectAsync();
+                }
+                catch (Exception) when (lifetime.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    window.StartupMessage.Text = $"Cannot connect to Reko. {ex.Message}";
+                    window.StartupMessage.IsVisible = true;
+                }
+            };
+            window.Closed += (_, _) =>
+            {
+                lifetime.Cancel();
+                model?.Dispose();
+                lifetime.Dispose();
+            };
             desktop.MainWindow = window;
         }
         base.OnFrameworkInitializationCompleted();

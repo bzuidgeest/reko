@@ -3,14 +3,16 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Reko.Modern.Client;
 using Reko.Modern.Mcp;
-using Reko.Modern.Protocol;
 
 try
 {
     var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(args);
     builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
-    builder.Services.AddSingleton(new HostClient(ConnectionOptions.FromEnvironment()));
-    builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<DecompilerTools>();
+    var client = await SharedHost.ConnectAsync();
+    var projects = new SharedProjects(client);
+    builder.Services.AddSingleton(client);
+    builder.Services.AddSingleton(projects);
+    builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<DecompilerTools>().WithTools(projects);
     await builder.Build().RunAsync();
     return 0;
 }

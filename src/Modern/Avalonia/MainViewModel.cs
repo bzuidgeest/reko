@@ -552,6 +552,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsSharedHost => client.SharedInstanceId.HasValue;
+
+    internal async Task<bool> ConfirmShutdownAsync()
+    {
+        if (client.SharedInstanceId is not { } id || !IsConnected || IsBusy) return false;
+        if (await Dialogs.ConfirmAsync("Stop shared host?",
+            "This disconnects all clients and interrupts running jobs. Saved projects and session data are retained. Stop the host and exit?") != ConfirmResult.Yes)
+            return false;
+        try { return await client.ShutdownAsync(id, token); }
+        catch (Exception ex) { Report(ex); return false; }
+    }
+
+    internal Task JoinProjectAsync(Guid id) => ExecuteAsync(async () =>
+    {
+        await ApplyStateAsync(await client.GetStateAsync(token));
+        var session = Sessions.FirstOrDefault(s => s.Id == id)
+            ?? throw new InvalidOperationException("The selected project was closed by another client.");
+        SelectedSession = session;
+        SelectedProjectNode = ProjectNodes.First(node => node.SessionId == id);
+        SelectedProjectNode.IsExpanded = true;
+        await LoadResultsAsync(session);
+        Status = $"Joined {session.ProjectPath ?? session.InputPath}";
+    }, busy: true);
+
     private async Task OpenAsync()
     {
         var path = await chooseBinary();

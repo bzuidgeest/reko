@@ -79,33 +79,20 @@
 			"dependsOrder": "sequence"
 		},
 		{
-			"label": "launch Modern MCP and GUI",
+			"label": "launch Modern GUI",
 			"type": "process",
 			"command": "dotnet",
-			"args": [
-				"run",
-				"--no-build",
-				"--project",
-				"src/Modern/Host/Reko.Modern.Host.csproj",
-				"--configuration",
-				"Release",
-				"--",
-				"--engine-directory",
-				"${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0",
-				"--frontend",
-				"mcp",
-				"--frontend",
-				"avalonia"
-			],
+			"args": ["src/Modern/Avalonia/bin/Release/net10.0/Reko.Modern.Avalonia.dll"],
 			"dependsOn": "build Modern frontends",
-			"options": {
-				"cwd": "${workspaceFolder}"
-			},
-			"presentation": {
-				"reveal": "always",
-				"panel": "dedicated",
-				"focus": false
-			},
+			"options": { "cwd": "${workspaceFolder}" },
+			"problemMatcher": []
+		},
+		{
+			"label": "stop Modern shared host",
+			"type": "process",
+			"command": "dotnet",
+			"args": ["src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll", "--shutdown"],
+			"options": { "cwd": "${workspaceFolder}" },
 			"problemMatcher": []
 		}
 	]

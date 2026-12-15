@@ -97,6 +97,24 @@ public partial class MainWindow : Window
         await model.OpenDroppedFileAsync(path);
     }
 
+    private async void SharedProjectsClicked(object? sender, RoutedEventArgs e) => await PickProjectAsync();
+
+    internal async Task PickProjectAsync()
+    {
+        if (model is not { IsConnected: true, IsBusy: false }) return;
+        var choice = await new ProjectPicker(model).ShowDialog<Guid?>(this);
+        if (choice is not { } id || !IsVisible) return;
+        if (id == Guid.Empty)
+            await model.OpenCommand.ExecuteAsync(null);
+        else
+            await model.JoinProjectAsync(id);
+    }
+
+    private async void StopHostClicked(object? sender, RoutedEventArgs e)
+    {
+        if (model is not null && await model.ConfirmShutdownAsync()) Close();
+    }
+
     private void ExitClicked(object? sender, RoutedEventArgs e) => Close();
     private void SystemThemeClicked(object? sender, RoutedEventArgs e) => SetTheme("System");
     private void LightThemeClicked(object? sender, RoutedEventArgs e) => SetTheme("Light");

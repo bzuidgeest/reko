@@ -106,8 +106,13 @@ Phase 2 acceptance:
 Phase 1 is implemented in the separate modern solution. It includes an
 authenticated loopback NetMQ host, stable wire IDs, job polling and cooperative
 cancellation, paged procedures/output, an official-SDK stdio MCP adapter, and a
-fresh Avalonia 12/Dock.Avalonia shell. The host can launch either or both
-frontends. Existing engine APIs and old frontends were not changed for this
+fresh Avalonia 12/Dock.Avalonia shell. Either frontend can discover or start
+a detached host through the current user's private per-store registry.
+Startup is serialized, registrations are verified with a signed challenge,
+and the existing store lease guards writes. All projects in one store share
+the host. GUI and MCP selections are client-local. Explicit shutdown retains
+persisted sessions. Explicit endpoint/token attachment and host-launched
+frontends remain available. Existing engine APIs and old frontends were not changed for this
 architecture.
 
 Eight integration cases cover explicit request errors, malformed parameters, protocol-version
@@ -177,7 +182,7 @@ and the Forms pane, resource, search, procedure, and dialog implementations.
 
 | Forms surface | Current Modern implementation | Remaining parity work |
 | --- | --- | --- |
-| Main workspace | Main icon toolbar with Open, Save, Restart, Next Phase and Finish Decompilation in Forms order, with shortcut hints and a phase-specific tooltip. Project toolbar with Collapse All and Edit Segment. Project/procedure tools on the left; document tabs centrally; Diagnostics, Find results, Call graph, Console below; floating panes; Forms File/Windows/Help menus including Save, Save As, Close project, New script, assembler input, Cascade/Tile (Dock MDI), Close All Windows, About; window title; light/dark/system themes; persisted window, full dock layout, pinned/floating tools, document mode and reopened documents | None for this surface |
+| Main workspace | Shared project picker at startup and in File, with separate disconnect and host shutdown actions. MCP exposes discovery and session selection. Main icon toolbar with Open, Save, Restart, Next Phase and Finish Decompilation in Forms order, with shortcut hints and a phase-specific tooltip. Project toolbar with Collapse All and Edit Segment. Project/procedure tools on the left; document tabs centrally; Diagnostics, Find results, Call graph, Console below; floating panes; Forms File/Windows/Help menus including Save, Save As, Close project, New script, assembler input, Cascade/Tile (Dock MDI), Close All Windows, About; window title; light/dark/system themes; persisted window, full dock layout, pinned/floating tools, document mode and reopened documents | None for this surface |
 | Project browser | Forms hierarchy: project inputs, program architecture/platform, segments with paged procedures and global variables, resources, imports, call graph and outputs; Enter/double-click activation; properties; program properties (platform, heuristics, output policy, on-load script); script editing; Load symbols; procedure context commands (go to address, what points here, call hierarchy, rename, signature, register values); recent inputs and file drop; add/remove of binary and metadata inputs before analysis and scripts whenever analysis is idle | None for this surface. See Types/dialogs for segment previews |
 | Scripting | Forms enables New script file and Add script file whenever a project is loaded. Both commands, script editing and removal now work in Avalonia between analysis jobs, including after a scan, completion or failure. The host creates Python scripts from the engine template, watches loaded scripts for external changes, evaluates replacements and keeps existing analysis results. New handlers receive subsequent program events. Restart analysis to repeat earlier events. Program Properties also edits the on-load OllyScript independently of locked analysis options. MCP shares `reko_create_script`, `reko_edit_project_input`, `reko_read_project_file`, `reko_write_script`, `reko_program_properties` and `reko_set_on_load_script`. | None for the Forms scripting surface. Script mutations wait for the shared engine to be idle. |
 | Project save/load | Open Reko projects, revision-checked Save and Save As, in-place saves that update input edits and fingerprints, and shared close with cache cleanup. The engine saves assembler sources as project-relative `<asm>` entries with architecture, load address and user edits. Reopening reassembles the sources in program order. Avalonia and MCP use the same host operations, and `reko_project_details` reports assembler inputs. | None for this surface. Referenced sources and their assembler plugins must be available when reopening. |

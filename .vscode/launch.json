@@ -24,38 +24,30 @@
             "processId": "${command:pickProcess}"
         },
         {
-            "name": "Modern host (GUI only)",
+            "name": "Modern GUI (join or start shared host)",
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build Modern frontends",
-            "program": "${workspaceFolder}/src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll",
-            "args": [
-                "--engine-directory",
-                "${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0",
-                "--frontend",
-                "avalonia"
-            ],
+            "program": "${workspaceFolder}/src/Modern/Avalonia/bin/Release/net10.0/Reko.Modern.Avalonia.dll",
+            "env": {
+                "REKO_ENGINE_DIRECTORY": "${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0"
+            },
             "cwd": "${workspaceFolder}",
-            "console": "integratedTerminal",
-            "stopAtEntry": false
+            "console": "integratedTerminal"
         },
         {
-            "name": "Modern host (MCP + GUI)",
+            "name": "Modern shared host (foreground debugging)",
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build Modern frontends",
             "program": "${workspaceFolder}/src/Modern/Host/bin/Release/net10.0/Reko.Modern.Host.dll",
             "args": [
+                "--shared",
                 "--engine-directory",
-                "${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0",
-                "--frontend",
-                "mcp",
-                "--frontend",
-                "avalonia"
+                "${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0"
             ],
             "cwd": "${workspaceFolder}",
-            "console": "integratedTerminal",
-            "stopAtEntry": false
+            "console": "integratedTerminal"
         }
     ]
 }

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Reko.Modern.Host;
+using Reko.Modern.Client;
+using System.Runtime.InteropServices;
 using Reko.Modern.Protocol;
 
 return await RunAsync(args);
@@ -9,11 +11,23 @@ static async Task<int> RunAsync(string[] args)
 {
     if (args.Contains("--help"))
     {
-        Console.WriteLine("Reko.Modern.Host --engine-directory PATH [--endpoint tcp://127.0.0.1:PORT] [--output-directory PATH] [--keep-alive] [--frontend avalonia|mcp]...");
-        Console.WriteLine("REKO_HOST_TOKEN supplies the access token. If omitted, a random token is passed only to launched frontends.");
+        Console.WriteLine("Reko.Modern.Host --engine-directory PATH [--endpoint tcp://127.0.0.1:PORT] [--output-directory PATH] [--shared | --shutdown] [--keep-alive] [--frontend avalonia|mcp]...");
+        Console.WriteLine("--shared publishes a foreground host for automatic discovery. --shutdown stops the registered host for this store.");
+        Console.WriteLine("For explicit attachment set REKO_HOST_TOKEN or use --frontend to pass a generated token to child processes.");
         return 0;
     }
-    Console.SetOut(Console.Error);
+    if (args is ["--detach", .. var options])
+        return await DetachAsync(options);
+    var background = args is ["--background", ..];
+    var startup = Console.Out;
+    if (background)
+    {
+        if (!OperatingSystem.IsWindows()) SetSession();
+        Console.SetIn(TextReader.Null);
+        Console.SetOut(TextWriter.Null);
+        Console.SetError(TextWriter.Null);
+    }
+    else Console.SetOut(Console.Error);
     var children = new List<Process>();
     Task[] exits = [];
     using var stop = new CancellationTokenSource();
@@ -23,11 +37,14 @@ static async Task<int> RunAsync(string[] args)
     {
         string? engineDirectory = Environment.GetEnvironmentVariable("REKO_ENGINE_DIRECTORY");
         var endpoint = Environment.GetEnvironmentVariable("REKO_HOST_ENDPOINT") ?? WireProtocol.DefaultEndpoint;
-        var outputDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Reko", "Modern", "sessions");
+        var outputDirectory = new SharedHost().Store;
+        bool shared = false, shutdown = false;
         var frontends = new List<string>();
         var keepAlive = false;
         for (var i = 0; i < args.Length; ++i)
         {
+            if (args[i] is "--background" or "--shared") { shared = true; continue; }
+            if (args[i] == "--shutdown") { shutdown = true; continue; }
             if (args[i] == "--keep-alive")
             {
                 keepAlive = true;
@@ -47,23 +64,41 @@ static async Task<int> RunAsync(string[] args)
             default: throw new ArgumentException($"Unknown option or frontend: {option} {args[i]}");
             }
         }
+        var registry = new SharedHost(outputDirectory);
+        if (shutdown)
+        {
+            Console.Error.WriteLine(await registry.ShutdownAsync(stop.Token) ? "Shared host stopped." : "No shared host is running.");
+            return 0;
+        }
+        if (shared && (frontends.Count != 0 || SharedHost.Explicit || args.Contains("--endpoint")))
+            throw new ArgumentException("Shared hosts choose their own port and token. Launch clients independently.");
         if (engineDirectory is null)
             throw new ArgumentException("Provide --engine-directory or set REKO_ENGINE_DIRECTORY to an existing Reko command-line runtime.");
         var accessToken = Environment.GetEnvironmentVariable("REKO_HOST_TOKEN");
-        if (accessToken is null && (frontends.Count == 0 || keepAlive))
+        if (!shared && accessToken is null && (frontends.Count == 0 || keepAlive))
             throw new ArgumentException("Set REKO_HOST_TOKEN when running without launched frontends or with --keep-alive so independent clients can reconnect.");
         accessToken ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var connection = new ConnectionOptions(endpoint, accessToken);
         connection.Validate();
         var frontendPaths = frontends.Select(FindFrontend).ToArray();
+        // The invoking client already holds the startup lock for detached launches.
+        using var startupLock = shared && !background ? await registry.LockAsync(stop.Token) : null;
         using var runtime = new EngineRuntime(engineDirectory);
         await using var sessions = new SessionManager(runtime, outputDirectory);
-        var server = new RpcServer(connection, sessions, runtime);
+        var server = new RpcServer(connection, sessions, runtime, shared);
+        bool published = false;
         var serving = server.RunAsync(stop.Token);
         try
         {
             await server.Ready;
-            Console.Error.WriteLine($"Reko host listening on {endpoint}. Engine: {runtime.DirectoryPath}");
+            if (shared)
+            {
+                registry.Publish(sessions.InstanceId, connection with { Endpoint = server.Endpoint });
+                published = true;
+                startupLock?.Dispose();
+                if (background) startup.WriteLine("ready");
+            }
+            Console.Error.WriteLine($"Reko host listening on {server.Endpoint}. Engine: {runtime.DirectoryPath}");
             foreach (var path in frontendPaths)
             {
                 var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
@@ -91,12 +126,14 @@ static async Task<int> RunAsync(string[] args)
         finally
         {
             stop.Cancel();
-            await serving;
+            try { await serving; }
+            finally { if (published) registry.Unpublish(); }
         }
     }
     catch (Exception exception)
     {
-        Console.Error.WriteLine($"Reko host failed: {exception}");
+        if (background) startup.WriteLine($"Reko host failed: {exception.Message}");
+        else Console.Error.WriteLine($"Reko host failed: {exception}");
         return 1;
     }
     finally
@@ -128,3 +165,24 @@ static string FindFrontend(string frontend)
         throw new FileNotFoundException($"Build the modern solution before launching {frontend}.", path);
     return path;
 }
+
+// Use separate pipes even when invoked by a stdio transport. Only the launcher
+// reads the private readiness line. No host inherits the MCP protocol streams.
+static async Task<int> DetachAsync(string[] options)
+{
+    var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+    {
+        UseShellExecute = false, CreateNoWindow = true,
+        RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        ArgumentList = { typeof(RpcServer).Assembly.Location, "--background" }
+    };
+    foreach (var option in options) start.ArgumentList.Add(option);
+    using var child = Process.Start(start) ?? throw new IOException("Cannot start the shared host.");
+    var status = await child.StandardOutput.ReadLineAsync();
+    if (status == "ready") return 0;
+    Console.Error.WriteLine(status ?? "The background host exited without registering.");
+    return 1;
+}
+
+[DllImport("libc", EntryPoint = "setsid")]
+static extern int SetSession();

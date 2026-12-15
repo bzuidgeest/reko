@@ -16,6 +16,7 @@ public sealed class HostClient
 {
     private readonly ConnectionOptions connection;
     private readonly TimeSpan timeout;
+    public Guid? SharedInstanceId { get; internal init; }
 
     public HostClient(ConnectionOptions connection, TimeSpan? timeout = null)
     {
@@ -26,6 +27,8 @@ public sealed class HostClient
             throw new ArgumentOutOfRangeException(nameof(timeout));
     }
 
+    public Task<bool> ShutdownAsync(Guid instanceId, CancellationToken token = default) =>
+        CallAsync<bool>("host.shutdown", new HostShutdown(instanceId), token);
     public Task<HostInfo> GetHostInfoAsync(CancellationToken token = default) =>
         CallAsync<HostInfo>("host.info", new { }, token);
     public Task<OpenResult> OpenOrBrowseAsync(OpenBinaryRequest request, CancellationToken token = default) =>

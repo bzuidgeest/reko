@@ -57,6 +57,7 @@ TestResults
 .vscode/*
 !/.vscode/launch.json
 !/.vscode/tasks.json
+!/.vscode/mcp.json
 /src/Benchmarks/BenchmarkDotNet.Artifacts/
 
 # CMake build directories

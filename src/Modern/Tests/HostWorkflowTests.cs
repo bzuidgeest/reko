@@ -30,7 +30,7 @@ public static class HeadlessApplication
 }
 
 [TestFixture, NonParallelizable]
-public sealed class HostWorkflowTests
+public sealed partial class HostWorkflowTests
 {
     private readonly CancellationTokenSource stop = new();
     private readonly string directory = Path.Combine(Path.GetTempPath(), $"reko-modern-test-{Guid.NewGuid():N}");

@@ -1,0 +1,12 @@
+{
+    "servers": {
+        "reko": {
+            "type": "stdio",
+            "command": "dotnet",
+            "args": ["${workspaceFolder}/src/Modern/Mcp/bin/Release/net10.0/Reko.Modern.Mcp.dll"],
+            "env": {
+                "REKO_ENGINE_DIRECTORY": "${workspaceFolder}/src/Drivers/CmdLine/bin/x64/Release/net10.0"
+            }
+        }
+    }
+}
