@@ -53,6 +53,7 @@ public sealed class TextFileDocument : SourceDocument
 {
     private bool isEditable;
     private string savedText = "";
+    internal string SavedText => savedText;
     private int caretIndex;
     public int CaretIndex { get => caretIndex; set => SetProperty(ref caretIndex, value); }
 
@@ -71,10 +72,11 @@ public sealed class TextFileDocument : SourceDocument
     public required string Path { get; init; }
     public bool IsEditable { get => isEditable; set => SetProperty(ref isEditable, value); }
     public bool IsDirty => Text != savedText;
-    public IAsyncRelayCommand? SaveCommand { get; set; }
-    public void MarkSaved()
+    private IAsyncRelayCommand? saveCommand;
+    public IAsyncRelayCommand? SaveCommand { get => saveCommand; set => SetProperty(ref saveCommand, value); }
+    public void MarkSaved(string? saved = null)
     {
-        savedText = Text;
+        savedText = saved ?? Text;
         OnPropertyChanged(nameof(IsDirty));
         SaveCommand?.NotifyCanExecuteChanged();
     }

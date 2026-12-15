@@ -132,6 +132,7 @@ public sealed class RpcServer
                 "sessions.write-script" => await sessions.WriteScriptAsync(Read<WriteScriptRequest>(request)).WaitAsync(cancellation),
                 "host.assemblers" => await sessions.GetAssemblersAsync().WaitAsync(cancellation),
                 "programs.properties" => await sessions.GetProgramPropertiesAsync(Read<ProgramPropertiesRequest>(request)).WaitAsync(cancellation),
+                "programs.set-on-load-script" => await sessions.SetOnLoadScriptAsync(Read<SetOnLoadScriptRequest>(request)).WaitAsync(cancellation),
                 "programs.set-properties" => await sessions.SetProgramPropertiesAsync(Read<SetProgramPropertiesRequest>(request)).WaitAsync(cancellation),
                 "programs.segments" => await sessions.GetSegmentsAsync(Read<ProgramRequest>(request)).WaitAsync(cancellation),
                 "programs.segment-procedures" => await sessions.GetSegmentProceduresAsync(Read<SegmentProcedureRequest>(request)).WaitAsync(cancellation),

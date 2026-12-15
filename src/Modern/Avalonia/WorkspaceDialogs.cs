@@ -511,18 +511,18 @@ internal sealed class ProgramPropertiesDialog : DialogBase
             Content = item.Title, IsChecked = properties.Heuristics.Contains(item.Id), IsEnabled = editable,
             [ToolTip.TipProperty] = item.Description
         })).ToArray();
-        var runScript = new CheckBox { Content = "Run OllyScript after loading:", IsChecked = properties.OnLoadScriptEnabled, IsEnabled = editable };
+        var runScript = new CheckBox { Content = "Run OllyScript after loading:", IsChecked = properties.OnLoadScriptEnabled };
         var script = new TextBox
         {
             Text = properties.OnLoadScript ?? "", AcceptsReturn = true, MinHeight = 90, FontFamily = "monospace",
-            IsReadOnly = !editable, TextWrapping = global::Avalonia.Media.TextWrapping.NoWrap
+            IsEnabled = runScript.IsChecked == true, TextWrapping = global::Avalonia.Media.TextWrapping.NoWrap
         };
         AutomationPropertiesHelper.SetName(script, "On-load script");
-        var ok = new Button { Content = editable ? "OK" : "Close", IsDefault = true };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, IsVisible = editable };
+        runScript.IsCheckedChanged += (_, _) => script.IsEnabled = runScript.IsChecked == true;
+        var ok = new Button { Content = "OK", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
         ok.Click += (_, _) =>
         {
-            if (!editable) { Close(null); return; }
             Close(new ProgramPropertiesEdit(platform.SelectedItem as string ?? properties.Platform,
                 policy.SelectedIndex >= 0 ? policies[policy.SelectedIndex].Item2 : properties.OutputFilePolicy,
                 heuristics.Where(item => item.Item2.IsChecked == true).Select(item => item.item.Id).ToArray(),
@@ -551,7 +551,7 @@ internal sealed class ProgramPropertiesDialog : DialogBase
         panel.Children.Add(runScript);
         panel.Children.Add(script);
         if (!editable)
-            panel.Children.Add(new TextBlock { Text = "Program properties can only be changed before analysis starts.", Opacity = 0.7 });
+            panel.Children.Add(new TextBlock { Text = "Only the on-load script can be changed after analysis starts. Save and reopen the project to run it.", Opacity = 0.7 });
         panel.Children.Add(Buttons(ok, cancel));
         Content = new ScrollViewer { Content = panel };
     }

@@ -24,6 +24,27 @@ internal sealed class EngineListener : IDecompilerEventListener, IProgressIndica
     private readonly Dictionary<(Guid Program, string Address), Guid> procedureIds = new();
     private int omitted;
     private bool hasErrors;
+    private bool evaluatingReplacement;
+    private ScriptError? evaluationError;
+
+    // Python reports evaluation failures to the listener and returns an empty module.
+    // Reject that replacement without marking the existing analysis as failed.
+    public ScriptFile EvaluateReplacement(Func<ScriptFile?> load)
+    {
+        evaluatingReplacement = true;
+        try
+        {
+            var script = load();
+            if (evaluationError is { } error)
+                throw new RequestException("ScriptError", $"{error.FileName} line {error.LineNumber}: {error.Exception.Message}");
+            return script ?? throw new RequestException("UnsupportedInput", "No script loader recognizes this file.");
+        }
+        finally
+        {
+            evaluatingReplacement = false;
+            evaluationError = null;
+        }
+    }
 
     public CancellationToken Cancellation { get; set; }
     public Action<string>? StageChanged { get; set; }
@@ -111,7 +132,7 @@ internal sealed class EngineListener : IDecompilerEventListener, IProgressIndica
         var navigator = location as Location;
         lock (gate)
         {
-            hasErrors |= severity == "error";
+            hasErrors |= severity == "error" && !evaluatingReplacement;
             if (diagnostics.Count < 256)
                 diagnostics.Add((new(severity, message.Length > 2048 ? message[..2048] + " [truncated]" : message,
                     location?.Text, navigator?.Target), navigator?.Program));
@@ -148,6 +169,7 @@ internal sealed class EngineListener : IDecompilerEventListener, IProgressIndica
     public void Error(ICodeLocation location, Exception exception, string message, params object[] args) => Error(location, exception, string.Format(message, args));
     public void Error(ScriptError error)
     {
+        if (evaluatingReplacement) evaluationError = error;
         var frames = error.StackFrames.Take(64)
             .Select(frame => new DiagnosticFrame(frame.FileName, frame.LineNumber, frame.MethodName)).ToArray();
         var target = new DiagnosticTarget(DiagnosticKind.File, Path: error.FileName, LineNumber: error.LineNumber, Frames: frames);

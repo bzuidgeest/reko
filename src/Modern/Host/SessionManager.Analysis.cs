@@ -230,6 +230,8 @@ public sealed partial class SessionManager
             }
             if (HashInput(session.Request.Path) != rootHash)
                 throw new RequestException("InputChanged", "The input changed while it was being loaded.");
+            loaderOverlay.Clear();
+            services.AddService<Loader>(loader);
             var engine = new Decompiler(project, services);
             services.RequireService<IDecompilerService>().Decompiler = engine;
             lock (gate)
@@ -243,6 +245,7 @@ public sealed partial class SessionManager
                 session.InputHashes = hashes;
                 session.Services = services;
                 session.Engine = engine;
+                if (!session.IsCandidate && sessions.ContainsKey(session.Info.Id)) WatchScripts(session);
             }
             return engine;
         }

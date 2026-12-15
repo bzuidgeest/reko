@@ -118,10 +118,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ProjectPropertiesCommand = Command(ShowProjectPropertiesAsync, () => SelectedProjectNode is not null);
         AddBinaryCommand = Command(() => AddProjectInputAsync(ProjectInputKind.Binary), CanEditProjectInputs);
         AddMetadataCommand = Command(() => AddProjectInputAsync(ProjectInputKind.Metadata), CanEditProjectInputs);
-        AddScriptCommand = Command(() => AddProjectInputAsync(ProjectInputKind.Script), CanEditProjectInputs);
-        RemoveProjectInputCommand = Command(RemoveProjectInputAsync, () => CanEditProjectInputs()
-            && SelectedProjectNode is { Kind: "Program" or "MetadataFile" or "ScriptFile" } node
-            && node.SessionId == SelectedSession?.Id);
+        AddScriptCommand = Command(() => AddProjectInputAsync(ProjectInputKind.Script), CanEditScripts);
+        RemoveProjectInputCommand = Command(RemoveProjectInputAsync, () =>
+            SelectedProjectNode is { Kind: "Program" or "MetadataFile" or "ScriptFile" } node
+            && node.SessionId == SelectedSession?.Id && (node.Kind == "ScriptFile" ? CanEditScripts() : CanEditProjectInputs()));
         OpenImportsCommand = Command(OpenImportsAsync, () => SelectedProgram is not null);
         ShowToolCommand = new RelayCommand<string>(id => factory.ShowTool(id ?? throw new InvalidOperationException("Select a tool.")));
         ShowSearchCommand = new RelayCommand(() => factory.ShowTool("Search"));
@@ -492,6 +492,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var previous = SelectedSession;
         var selectedId = previous?.Id;
+        runningSessions = state.Sessions.Where(s => s.Job?.State is JobState.Queued or JobState.Running)
+            .Select(s => s.Session.Id).ToHashSet();
         var items = state.Sessions.Select(snapshot => snapshot.Session).ToArray();
         foreach (var old in Sessions)
         {
@@ -543,6 +545,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var updated = items.FirstOrDefault(item => item.Id == document.SessionId);
             if (updated is not null && updated.Revision != document.Revision
                 && (state.Sessions.First(item => item.Session.Id == updated.Id).Job?.State == JobState.Completed
+                    || document is TextFileDocument && !runningSessions.Contains(updated.Id)
                     || updated.JobId is null && document.Descriptor?.Kind is "memory" or "disassembly")
                 && document.Reload is { } reload)
                 await reload(updated);
@@ -673,7 +676,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var job = await client.GetJobAsync(jobId, token);
         if (SelectedSession?.Id != session.Id) return;
         ShowDiagnostics(job);
-        if (job.State != JobState.Completed && session.AnalysisStage < AnalysisStage.Scanned) return;
+        if (job.State != JobState.Completed && session.AnalysisStage < AnalysisStage.Scanned)
+        {
+            if (job.State is JobState.Failed or JobState.Cancelled && SelectedProgram is { } program)
+                await LoadProjectProgramAsync(session, program);
+            return;
+        }
         proceduresReady = true;
         procedureFilterDelay?.Cancel();
         var generation = ++procedureQueryGeneration;
@@ -1094,15 +1102,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static string FormatProgram(ProgramDetails program) =>
         $"Program\n\nName: {program.Name}\nPath: {program.Path}\nArchitecture: {program.Architecture}\nPlatform: {program.Platform}";
 
+    private HashSet<Guid> runningSessions = [];
+    private bool CanEditScripts() => SelectedSession is { } session && !runningSessions.Contains(session.Id);
+
     private bool CanEditProjectInputs() => SelectedSession is { JobId: null };
 
     private async Task AddProjectInputAsync(ProjectInputKind kind)
     {
-        var path = await chooseBinary();
-        if (path is null) return;
         var session = SelectedSession ?? throw new InvalidOperationException("Select a project.");
-        await client.EditProjectInputAsync(new(session.Id, kind, path, true, session.Revision), token);
+        var path = kind == ProjectInputKind.Script && dialogs is not null
+            ? await Dialogs.ChooseOpenFileAsync("Add trusted script file") : await chooseBinary();
+        if (path is null) return;
+        var updated = await client.EditProjectInputAsync(new(session.Id, kind, path, true, session.Revision), token);
         await ApplyStateAsync(await client.GetStateAsync(token));
+        if (kind == ProjectInputKind.Script) await OpenProjectFileAsync(updated, path);
         Status = $"Added {Path.GetFileName(path)} to the project.";
         AppendActivity(Status);
     }

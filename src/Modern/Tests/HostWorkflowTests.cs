@@ -722,6 +722,28 @@ public sealed class HostWorkflowTests
             ["sessionId"] = scriptSession.Id, ["path"] = scriptPath
         });
         Assert.That(projectFile.Text, Is.EqualTo(File.ReadAllText(scriptPath)));
+        var added = Path.Combine(directory, $"mcp-created-{Guid.NewGuid():N}.py");
+        var completed = (await Invoke<StateSnapshot>("reko_get_state", [])).Sessions.Single(s => s.Session.Id == session.Id).Session;
+        var created = await Invoke<SessionInfo>("reko_create_script", new()
+        {
+            ["sessionId"] = session.Id, ["path"] = added, ["expectedRevision"] = completed.Revision
+        });
+        var edited = await Invoke<SessionInfo>("reko_write_script", new()
+        {
+            ["sessionId"] = session.Id, ["path"] = added, ["text"] = "# edited by MCP", ["expectedRevision"] = created.Revision
+        });
+        Assert.That(edited.AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
+        Assert.That(File.ReadAllText(added), Is.EqualTo("# edited by MCP"));
+        await Invoke<SessionInfo>("reko_set_on_load_script", new()
+        {
+            ["sessionId"] = session.Id, ["programId"] = session.Programs.Single().Id, ["script"] = "msg \"test\"",
+            ["enabled"] = false, ["expectedRevision"] = edited.Revision
+        });
+        var onLoad = await Invoke<ProgramProperties>("reko_program_properties", new()
+        {
+            ["sessionId"] = session.Id, ["programId"] = session.Programs.Single().Id
+        });
+        Assert.That(onLoad.OnLoadScript, Is.EqualTo("msg \"test\""));
         var outputs = await Invoke<OutputInfo[]>("reko_list_outputs", new Dictionary<string, object?> { ["sessionId"] = session.Id });
         var source = outputs.First(output => output.Name.EndsWith(".c", StringComparison.Ordinal));
         var chunk = await Invoke<OutputChunk>("reko_read_output", new Dictionary<string, object?>
@@ -1781,13 +1803,85 @@ public sealed class HostWorkflowTests
         model.SelectedDiagnostic = error;
         await model.NavigateDiagnosticCommand.ExecuteAsync(null);
         Assert.That(document.CaretIndex, Is.EqualTo(document.Text.IndexOf('\n') + 1), model.Status);
-        Assert.That(document.IsEditable, Is.False);
+        Assert.That(document.IsEditable, Is.True);
         var frame = error.Target.Frames!.ToList().FindIndex(f => f.ProjectPath == script && f.LineNumber == 2);
         Assert.That(frame, Is.GreaterThanOrEqualTo(0));
         dialogs.Choose = items => items[frame].Value;
         document.CaretIndex = 0;
         await model.DiagnosticStackCommand.ExecuteAsync(null);
         Assert.That(document.CaretIndex, Is.EqualTo(document.Text.IndexOf('\n') + 1), model.Status);
+        document.Text = "# repaired after failure";
+        await document.SaveCommand!.ExecuteAsync(null);
+        Assert.That(File.ReadAllText(script), Is.EqualTo(document.Text), model.Status);
+        await model.RestartCommand.ExecuteAsync(null);
+        await model.ScanCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession!.AnalysisStage, Is.EqualTo(AnalysisStage.Scanned), model.Status);
+    }
+
+    [AvaloniaTest]
+    public async Task ScriptMenusAndExternalChangesAfterScanning()
+    {
+        var dialogs = new ScriptedDialogs();
+        var script = Path.Combine(directory, $"live-{Guid.NewGuid():N}.py");
+        using var model = new MainViewModel(client, () => Task.FromResult<string?>(binary), dialogs: dialogs);
+        await model.ConnectAsync();
+        await model.OpenCommand.ExecuteAsync(null);
+        await model.ScanCommand.ExecuteAsync(null);
+        var session = model.SelectedSession!;
+        Assert.That(model.NewScriptCommand.CanExecute(null), Is.True, model.Status);
+        Assert.That(model.AddScriptCommand.CanExecute(null), Is.True);
+        Assert.That(model.AddBinaryCommand.CanExecute(null), Is.False);
+        var window = new MainWindow { DataContext = model };
+        window.Show();
+        try
+        {
+            var fileMenu = window.FindControl<Menu>("CommandsMenu")!.Items.OfType<MenuItem>().First();
+            foreach (var tag in new[] { "AddScript", "NewScript" })
+            {
+                var menu = fileMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, tag));
+                Assert.That(menu.Command!.CanExecute(null), Is.True, tag);
+                Assert.That(menu.IsEnabled, Is.True, tag);
+            }
+        }
+        finally { window.Close(); }
+        dialogs.Files.Enqueue(script);
+        await model.NewScriptCommand.ExecuteAsync(null);
+        var document = model.OpenDocuments.OfType<TextFileDocument>().Single();
+        Assert.That(document.Text, Does.Contain("reko.on.program_scanned"));
+        Assert.That(document.IsEditable, Is.True);
+        var revision = model.SelectedSession!.Revision;
+        var marker = Path.Combine(directory, $"callback-{Guid.NewGuid():N}.txt");
+        var text = $"def done(program):\n    with open(r'{marker}', 'a') as f:\n        f.write('x')\nreko.on.program_decompiled += done\n";
+        File.WriteAllText(script + ".tmp", text);
+        File.Move(script + ".tmp", script, true);
+        for (int i = 0; i < 150 && document.Text != text; i++) await Task.Delay(50);
+        Assert.That(document.Text, Is.EqualTo(text), model.Status);
+        Assert.That(model.SelectedSession!.Revision, Is.EqualTo(revision + 1));
+        await model.DecompileCommand.ExecuteAsync(null);
+        Assert.That(model.SelectedSession!.AnalysisStage, Is.EqualTo(AnalysisStage.Completed), model.Status);
+        Assert.That(File.ReadAllText(marker), Is.EqualTo("x"));
+        Assert.That(model.NewScriptCommand.CanExecute(null), Is.True);
+        var scripts = model.ProjectNodes.Single(n => n.SessionId == session.Id).Children.Single(n => n.Kind == "ScriptFiles");
+        model.SelectedProjectNode = scripts.Children.Single();
+        Assert.That(model.RemoveProjectInputCommand.CanExecute(null), Is.True);
+        await model.RemoveProjectInputCommand.ExecuteAsync(null);
+        Assert.That(model.OpenDocuments.Contains(document), Is.False, model.Status);
+        Assert.That(File.Exists(script), Is.True);
+        dialogs.Files.Enqueue(script);
+        await model.AddScriptCommand.ExecuteAsync(null);
+        Assert.That(model.OpenDocuments.OfType<TextFileDocument>().Single().IsEditable, Is.True, model.Status);
+        Assert.That((await client.GetSessionAsync(session.Id)).AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
+        Assert.That(File.ReadAllText(marker), Is.EqualTo("x"), "Adding a script must not replay completed events.");
+        var reopened = model.OpenDocuments.OfType<TextFileDocument>().Single();
+        reopened.Text = "# unsaved draft";
+        var second = new HostClient(connection);
+        var current = await second.ReadProjectFileAsync(new(session.Id, script));
+        await second.WriteScriptAsync(new(session.Id, script, "# saved remotely", current.Revision));
+        await model.RefreshCommand.ExecuteAsync(null);
+        await reopened.SaveCommand!.ExecuteAsync(null);
+        Assert.That(reopened.Text, Is.EqualTo("# unsaved draft"));
+        Assert.That(reopened.IsDirty, Is.True);
+        Assert.That(File.ReadAllText(script), Is.EqualTo("# saved remotely"));
     }
 
     [AvaloniaTest]
@@ -2138,6 +2232,36 @@ public sealed class HostWorkflowTests
     }
 
     [Test]
+    public async Task ScriptChangesAfterDecompilationSurviveRestoreAndProjectSave()
+    {
+        var store = Path.Combine(directory, $"scripts-{Guid.NewGuid():N}");
+        var script = Path.Combine(directory, $"added-{Guid.NewGuid():N}.py");
+        var project = script + ".dcproject";
+        SessionInfo session;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            Assert.That((await WaitAsync(first, first.Start(session.Id))).State, Is.EqualTo(JobState.Completed));
+            session = first.GetSession(session.Id);
+            session = await first.CreateScriptAsync(new(session.Id, script, session.Revision));
+            session = await first.WriteScriptAsync(new(session.Id, script, "# saved", session.Revision));
+            session = await first.SetOnLoadScriptAsync(new(session.Id, session.Programs.Single().Id, false, "msg \"hello\"", session.Revision));
+            await first.SaveProjectAsync(new(session.Id, project, session.Revision));
+        }
+        await using var restored = new SessionManager(runtime!, store);
+        Assert.That(restored.GetSession(session.Id).AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
+        var reopened = await restored.OpenAsync(project);
+        foreach (var target in new[] { session, reopened })
+        {
+            var details = await restored.GetProjectDetailsAsync(new(target.Id));
+            Assert.That(details.ScriptFiles, Is.EqualTo(new[] { script }));
+            var properties = await restored.GetProgramPropertiesAsync(new(target.Id, target.Programs.Single().Id));
+            Assert.That(properties.OnLoadScript, Is.EqualTo("msg \"hello\""));
+            Assert.That(properties.OnLoadScriptEnabled, Is.False);
+        }
+    }
+
+    [Test]
     public async Task ScriptsAreCreatedEditedAndRemovedWithoutReevaluation()
     {
         var store = Path.Combine(directory, $"scripts-{Guid.NewGuid():N}");
@@ -2167,8 +2291,17 @@ public sealed class HostWorkflowTests
         File.Delete(marker);
         Assert.That((await WaitAsync(manager, manager.Start(session.Id))).State, Is.EqualTo(JobState.Completed));
         session = manager.GetSession(session.Id);
-        var locked = Assert.ThrowsAsync<RequestException>(() => manager.WriteScriptAsync(new(session.Id, script, "pass\n", session.Revision)));
-        Assert.That(locked!.Code, Is.EqualTo("AnalysisStarted"));
+        var rejected = Assert.ThrowsAsync<RequestException>(() =>
+            manager.WriteScriptAsync(new(session.Id, script, "def broken(:", session.Revision)));
+        Assert.That(rejected!.Code, Is.EqualTo("ScriptError"));
+        Assert.That(File.ReadAllText(script), Does.Contain(marker));
+        var updated = await manager.WriteScriptAsync(new(session.Id, script, "pass\n", session.Revision));
+        Assert.That(updated.AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
+        Assert.That(updated.JobId, Is.EqualTo(session.JobId));
+        Assert.That(File.Exists(marker), Is.False);
+        var stale = Assert.ThrowsAsync<RequestException>(() => manager.WriteScriptAsync(new(session.Id, script, "stale", session.Revision)));
+        Assert.That(stale!.Code, Is.EqualTo("StaleRevision"));
+        Assert.That(File.ReadAllText(script), Is.EqualTo("pass\n"));
     }
 
     [Test]

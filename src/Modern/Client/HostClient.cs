@@ -75,6 +75,8 @@ public sealed class HostClient
         CallAsync<SessionInfo>("sessions.write-script", request, token);
     public Task<ProgramProperties> GetProgramPropertiesAsync(ProgramPropertiesRequest request, CancellationToken token = default) =>
         CallAsync<ProgramProperties>("programs.properties", request, token);
+    public Task<SessionInfo> SetOnLoadScriptAsync(SetOnLoadScriptRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("programs.set-on-load-script", request, token);
     public Task<SessionInfo> SetProgramPropertiesAsync(SetProgramPropertiesRequest request, CancellationToken token = default) =>
         CallAsync<SessionInfo>("programs.set-properties", request, token);
     public Task<SegmentInfo[]> GetSegmentsAsync(ProgramRequest request, CancellationToken token = default) =>

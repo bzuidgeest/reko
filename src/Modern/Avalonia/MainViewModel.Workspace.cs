@@ -40,11 +40,11 @@ public sealed partial class MainViewModel
         SaveProjectAsCommand = Command(() => SaveAsync(forceChoose: true),
             () => SelectedSession is not null && chooseProjectPath is not null);
         CloseProjectCommand = Command(CloseProjectAsync, () => SelectedSession is not null);
-        NewScriptCommand = Command(NewScriptAsync, () => CanEditProjectInputs() && dialogs is not null);
+        NewScriptCommand = Command(NewScriptAsync, () => CanEditScripts() && dialogs is not null);
         OpenAssemblerCommand = Command(OpenAssemblerAsync, () => dialogs is not null);
         AboutCommand = Command(async () => await (dialogs ?? throw new InvalidOperationException("No dialogs are configured."))
             .ShowAboutAsync(await client.GetHostInfoAsync(token)), () => dialogs is not null);
-        EditProgramPropertiesCommand = Command(EditProgramPropertiesAsync, () => SelectedProgram is not null && dialogs is not null);
+        EditProgramPropertiesCommand = Command(EditProgramPropertiesAsync, () => SelectedProgram is not null && dialogs is not null && CanEditScripts());
         StructuresCommand = Command(() => Dialogs.EditStructureAsync(draft => client.PreviewStructureAsync(draft, token)),
             () => SelectedProgram is not null && dialogs is not null);
         EditSegmentCommand = Command(async () => await Dialogs.EditSegmentAsync((MemoryRegionInfo) SelectedProjectNode!.Item!,
@@ -148,9 +148,15 @@ public sealed partial class MainViewModel
         var properties = await client.GetProgramPropertiesAsync(new(session.Id, program.Id), token);
         var edit = await Dialogs.EditProgramPropertiesAsync(properties, editable: session.JobId is null);
         if (edit is null) return;
-        await client.SetProgramPropertiesAsync(new(session.Id, program.Id, edit.Platform, edit.OutputFilePolicy,
-            edit.Heuristics, edit.OnLoadScriptEnabled, edit.OnLoadScript, properties.Revision,
-            edit.ProcessorOptions, edit.PlatformOptions, edit.AssemblyOutput), token);
+        if (session.JobId is null)
+            await client.SetProgramPropertiesAsync(new(session.Id, program.Id, edit.Platform, edit.OutputFilePolicy,
+                edit.Heuristics, edit.OnLoadScriptEnabled, edit.OnLoadScript, properties.Revision,
+                edit.ProcessorOptions, edit.PlatformOptions, edit.AssemblyOutput), token);
+        else
+        {
+            if (properties.OnLoadScriptEnabled == edit.OnLoadScriptEnabled && properties.OnLoadScript == edit.OnLoadScript) return;
+            await client.SetOnLoadScriptAsync(new(session.Id, program.Id, edit.OnLoadScriptEnabled, edit.OnLoadScript, properties.Revision), token);
+        }
         await ApplyStateAsync(await client.GetStateAsync(token));
         Status = $"Updated properties of {program.Name}.";
         AppendActivity(Status);
@@ -218,7 +224,6 @@ public sealed partial class MainViewModel
     private async Task OpenProjectFileAsync(SessionInfo session, string path, bool activate = true, int? line = null)
     {
         var file = await client.ReadProjectFileAsync(new(session.Id, path), token);
-        var latest = Sessions.FirstOrDefault(item => item.Id == session.Id) ?? session;
         var details = await client.GetProjectDetailsAsync(session.Id, token);
         var isScript = details.ScriptFiles.Contains(path);
         var document = factory.AddDocument(new TextFileDocument
@@ -233,18 +238,36 @@ public sealed partial class MainViewModel
         document.SessionId = session.Id;
         document.Revision = file.Revision;
         if (line is > 0) document.GoToLine(line.Value);
-        document.IsEditable = isScript && latest.JobId is null;
+        document.IsEditable = isScript;
         document.Descriptor = new("file", session.Id, Argument: path);
-        document.Reload = updated => document.IsDirty ? Task.CompletedTask : OpenProjectFileAsync(updated, path, activate: false);
+        document.Reload = async updated =>
+        {
+            var project = await client.GetProjectDetailsAsync(updated.Id, token);
+            if (!project.ScriptFiles.Contains(path) && !project.MetadataFiles.Contains(path))
+            {
+                if (!document.IsDirty) factory.CloseDockable(document);
+                else
+                {
+                    document.IsEditable = false;
+                    document.SaveCommand?.NotifyCanExecuteChanged();
+                    Status = "This file was removed from the project. Copy your unsaved changes before closing it.";
+                }
+                return;
+            }
+            if (!document.IsDirty) await OpenProjectFileAsync(updated, path, activate: false);
+        };
         document.SaveCommand = Command(async () =>
         {
-            var current = Sessions.First(item => item.Id == document.SessionId);
-            await client.WriteScriptAsync(new(current.Id, path, document.Text, current.Revision), token);
-            document.MarkSaved();
+            var current = await client.ReadProjectFileAsync(new(session.Id, path), token);
+            if (current.Text != document.SavedText)
+                throw new InvalidOperationException("This script changed in another editor. Copy your edits and reopen it before saving.");
+            var text = document.Text;
+            await client.WriteScriptAsync(new(session.Id, path, text, current.Revision), token);
+            document.MarkSaved(text);
             await ApplyStateAsync(await client.GetStateAsync(token));
             Status = $"Saved script {Path.GetFileName(path)}.";
             AppendActivity(Status);
-        }, () => document.IsEditable && document.IsDirty);
+        }, () => document.IsEditable && document.IsDirty && !runningSessions.Contains(session.Id));
     }
 
     private SourceDocument? CreatePlaceholder(DocumentState item)

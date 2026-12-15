@@ -127,20 +127,25 @@ change polling. The UI reconnects and resynchronizes after a host restart.
   Double-click an item or press Enter to open it; use **Load more resources**
   in the tree to append further pages. Imports open an address/module/name
   document whose entries navigate to memory.
-- Add binaries, metadata and scripts from **File** or the project context menu.
-  Select a project input and press Delete to remove it, or Alt+Enter to view its
-  properties. Removal never deletes the file. Inputs can be edited only before
-  analysis starts, paths must be unique, and added binaries must match the
-  project's architecture and platform. Original project inputs, including
-  scripts and metadata, can be removed. The host loads an edited in-memory copy
-  of the project file. Removed scripts are therefore never evaluated, and added
-  scripts receive the normal program-loaded event. Every rebuild, like reopening
-  a project, evaluates the project's scripts again.
-- **File > New script file** creates a Python script from the engine template
-  and adds it to the project. Open a script in **Project** to edit it, then
-  press Save or Ctrl+S. Scripts are written through the host and reloaded before
-  being committed. They can be edited only before analysis starts. Metadata files
-  open read-only.
+- Add binaries and metadata from **File** or the project context menu before
+  analysis starts. Paths must be unique. Added binaries must match the project’s
+  architecture and platform. Select an input and press Delete to remove it
+  from the project without deleting its file. Alt+Enter shows properties.
+- **File > New script file** creates a Python script from the Reko event
+  template. **Add script file** opens an existing script. Both commands add
+  the script to **Project > Scripts** and open its editor. Double-click to
+  reopen a script, then press Save or Ctrl+S to write it. Metadata is read-only.
+  Scripts can be created, added, edited or removed whenever analysis is idle,
+  including after a failed job.
+- **Only use trusted scripts and directories.** Scripts execute on the host.
+  The host watches loaded project scripts and automatically evaluates external
+  saves. Clean editors refresh. An unsaved draft is preserved if another
+  editor changes the file, and saving over the other edit is blocked.
+- Before analysis, project input changes rebuild the project and run load
+  events. After analysis starts, changing a script replaces its handlers
+  for future events and preserves existing results. Use **Actions > Restart**
+  to run the load, scan and decompilation callbacks again as you advance.
+  See **Console > Scripting** and **Diagnostics** for output and errors.
 - **File > Open assembler file** assembles a source file for an architecture
   that provides an assembler; the dialog lists only those architectures. The
   default load address is `0C00:0000` for segmented architectures and `00100000`
@@ -166,8 +171,9 @@ change polling. The UI reconnects and resynchronizes after a host restart.
 - **Program properties** edits processor options, platform settings, output file
   policy, scanning and analysis heuristics and the on-load OllyScript. Assembly
   output can include addresses, instruction bytes and canonical rendering.
-  Changes are shared and saved in projects. After analysis starts, the dialog
-  is read-only until you restart analysis.
+  Changes are shared and saved in projects. After analysis starts, the on-load
+  script remains editable while idle. Save and reopen the project to run the
+  enabled OllyScript. Restart analysis to edit the other settings.
 - **Load symbols** can detect a configured source, use a selected source or
   inspect an assembly installed in the host engine directory for a public
   `ISymbolSource` with a parameterless constructor. The bundled sources are
@@ -342,6 +348,7 @@ JSON-RPC substitute.
 ### MCP tools
 
 - `reko_list_diagnostics`, `reko_read_project_file`
+- `reko_create_script`, `reko_write_script`, `reko_set_on_load_script`
 - `reko_host_info`, `reko_get_state`, `reko_get_changes`, `reko_list_sessions`
 - `reko_open_binary`, `reko_open_or_browse`, `reko_save_project`, `reko_close_session`
 - `reko_list_formats`, `reko_open_raw`, `reko_list_assemblers`, `reko_open_assembler`
@@ -411,6 +418,12 @@ source for up to 16 sources. Diagnostic targets supply IDs and addresses
 for `reko_read_memory`, `reko_read_procedure_code` or `reko_locate_in_code_view`.
 Use a file target's `path` or a stack frame's `projectPath` with
 `reko_read_project_file`. Line numbers start at one.
+
+Use `reko_create_script` with a new absolute host path ending in `.py`, or
+`reko_edit_project_input` with kind `Script` to add or remove a file.
+`reko_write_script` takes the text and the revision returned by
+`reko_read_project_file`. Read `reko_program_properties` and pass its revision
+to `reko_set_on_load_script` to change the OllyScript and enabled flag.
 
 Scanning and decompilation return jobs immediately. Poll `reko_get_job` until
 its state is `Completed`, `Failed`, or `Cancelled`. After a successful scan,

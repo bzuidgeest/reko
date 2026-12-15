@@ -27,6 +27,7 @@ public sealed partial class SessionManager : IAsyncDisposable
         public bool Analyzed;
         public bool Scanned;
         public bool Flowed;
+        public Dictionary<string, ScriptWatch> ScriptWatches = new(PathComparer);
         public ProjectInputEdit[] ProjectEdits = [];
         public Dictionary<Guid, ProgramPropertyEdit> ProgramPropertyEdits = [];
         public Dictionary<Guid, RegisterValue[]> ProcedureAssumptions = [];
@@ -144,6 +145,7 @@ public sealed partial class SessionManager : IAsyncDisposable
                         throw new RequestException("HostStopping", "The host is shutting down.");
                     Save(session);
                     sessions[id] = session;
+                    WatchScripts(session);
                     Publish(session, "SessionOpened");
                     completion.SetResult(new(session.Info, null));
                 }
@@ -490,7 +492,11 @@ public sealed partial class SessionManager : IAsyncDisposable
         {
             try
             {
-                foreach (var session in sessions.Values) session.Services?.Dispose();
+                foreach (var session in sessions.Values)
+                {
+                    StopWatchingScripts(session);
+                    session.Services?.Dispose();
+                }
                 foreach (var job in jobs.Values) job.Cancellation.Dispose();
             }
             finally { storeLease.Dispose(); }

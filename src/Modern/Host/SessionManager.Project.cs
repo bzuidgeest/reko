@@ -221,6 +221,7 @@ public sealed partial class SessionManager
             throw;
         }
         oldServices?.Dispose();
+        WatchScripts(session);
         return session.Info;
     }
 
@@ -234,7 +235,8 @@ public sealed partial class SessionManager
         lock (gate)
         {
             CheckRevision(session, request.ExpectedRevision);
-            RequireEditable(session, "Project inputs");
+            if (request.Kind == ProjectInputKind.Script) RequireIdle(session);
+            else RequireEditable(session, "Project inputs");
             var engine = EnsureEngine(session);
             var binaries = engine.Project.Programs.Select(program => program.Location.FilesystemPath).ToArray();
             var metadata = engine.Project.MetadataFiles.Select(file => file.Location?.FilesystemPath).OfType<string>().ToArray();
@@ -256,6 +258,8 @@ public sealed partial class SessionManager
                 throw new RequestException("InvalidProject", "A project must contain at least one program.");
             if (request.Add && !File.Exists(path))
                 throw new RequestException("InvalidPath", "The project input does not exist.");
+            if (request.Kind == ProjectInputKind.Script && session.Job is not null)
+                return ChangeLiveScript(session, path, request.Add ? ScriptChange.Add : ScriptChange.Remove);
             var edits = NextEdits(session, request.Kind, path, request.Add);
             return Rebuild(session, "ProjectInputsChanged", candidate => candidate.ProjectEdits = edits, remapProgramsByPath: true);
         }
@@ -272,10 +276,12 @@ public sealed partial class SessionManager
         lock (gate)
         {
             CheckRevision(session, request.ExpectedRevision);
-            RequireEditable(session, "Project inputs");
+            RequireIdle(session);
             EnsureEngine(session);
             var template = File.ReadAllBytes(session.Services!.RequireService<IConfigurationService>()
                 .GetInstallationRelativePath("Python", "_new_script_template.py"));
+            if (session.Job is not null)
+                return ChangeLiveScript(session, path, ScriptChange.Create, template);
             var edits = NextEdits(session, ProjectInputKind.Script, path, add: true);
             var created = false;
             return Rebuild(session, "ProjectInputsChanged", candidate => candidate.ProjectEdits = edits,
@@ -314,12 +320,19 @@ public sealed partial class SessionManager
         lock (gate)
         {
             CheckRevision(session, request.ExpectedRevision);
-            RequireEditable(session, "Scripts");
+            RequireIdle(session);
             var engine = EnsureEngine(session);
             if (!engine.Project.ScriptFiles.Any(file => PathComparer.Equals(file.Location.FilesystemPath, path)))
                 throw new RequestException("UnknownProjectInput", "This file is not a script in the project.");
             var bytes = new UTF8Encoding(false).GetBytes(request.Text);
+            if (bytes.Length > MaximumTextFileLength)
+                throw new RequestException("FileTooLarge", "Scripts are limited to 4 MiB of UTF-8 text.");
             var previous = File.ReadAllBytes(path);
+            var previousHash = Hex(previous);
+            if (previousHash != session.InputHashes[path] && previousHash != session.ScriptWatches.GetValueOrDefault(path)?.RejectedHash)
+                throw new RequestException("InputChanged", "The script changed on disk. Reload it before saving.");
+            if (session.Job is not null)
+                return ChangeLiveScript(session, path, ScriptChange.Write, bytes, previous);
             return Rebuild(session, "ProjectInputsChanged", candidate => candidate.InputHashes[path] = Hex(bytes),
                 new Dictionary<string, byte[]>(PathComparer) { [path] = bytes },
                 () => WriteAtomically(path, bytes), () => WriteAtomically(path, previous));
@@ -401,6 +414,7 @@ public sealed partial class SessionManager
             var manifest = Path.Combine(directory, "session.json");
             if (File.Exists(manifest)) File.Delete(manifest);
             sessions.TryRemove(session.Info.Id, out _);
+            StopWatchingScripts(session);
             foreach (var job in jobs.Values.Where(job => job.Session == session).ToArray())
                 if (jobs.TryRemove(job.Id, out _)) job.Cancellation.Dispose();
             Publish(session, "SessionClosed");
@@ -465,6 +479,37 @@ public sealed partial class SessionManager
                     program.User.ShowBytesInDisassembly, program.User.RenderInstructionsCanonically));
     });
 
+    public Task<SessionInfo> SetOnLoadScriptAsync(SetOnLoadScriptRequest request) => OnEngine(() =>
+    {
+        if (request.Script?.Length > MaximumTextFileLength)
+            throw new RequestException("FileTooLarge", "The on-load script is limited to 4 MiB.");
+        var session = FindSession(request.SessionId);
+        lock (gate)
+        {
+            CheckRevision(session, request.ExpectedRevision);
+            RequireIdle(session);
+            var program = FindProgram(session, EnsureEngine(session), request.ProgramId);
+            var previous = session.ProgramPropertyEdits.GetValueOrDefault(request.ProgramId);
+            var settings = previous ?? new ProgramPropertyEdit(program.Platform.Name, program.User.OutputFilePolicy,
+                program.User.Heuristics.ToArray(), false, null);
+            var old = program.User.OnLoadedScript;
+            session.ProgramPropertyEdits[request.ProgramId] = settings with
+            {
+                OnLoadScriptEnabled = request.Enabled, OnLoadScript = request.Script
+            };
+            SetOnLoadScript(program, request.Enabled, request.Script);
+            try { Commit(session, "ProgramPropertiesChanged"); }
+            catch
+            {
+                if (previous is null) session.ProgramPropertyEdits.Remove(request.ProgramId);
+                else session.ProgramPropertyEdits[request.ProgramId] = previous;
+                program.User.OnLoadedScript = old;
+                throw;
+            }
+            return session.Info;
+        }
+    });
+
     public Task<SessionInfo> SetProgramPropertiesAsync(SetProgramPropertiesRequest request) => OnEngine(() =>
     {
         if (string.IsNullOrWhiteSpace(request.Platform) || request.Heuristics is null
@@ -526,14 +571,16 @@ public sealed partial class SessionManager
         program.User.OutputFilePolicy = edit.OutputFilePolicy;
         program.User.Heuristics.Clear();
         foreach (var heuristic in edit.Heuristics) program.User.Heuristics.Add(heuristic);
-        program.User.OnLoadedScript = !edit.OnLoadScriptEnabled && string.IsNullOrEmpty(edit.OnLoadScript)
-            ? null
-            : new Script_v2
-            {
-                Enabled = edit.OnLoadScriptEnabled,
-                Script = edit.OnLoadScript,
-                Interpreter = program.User.OnLoadedScript?.Interpreter
-            };
+        SetOnLoadScript(program, edit.OnLoadScriptEnabled, edit.OnLoadScript);
+    }
+
+    private static void SetOnLoadScript(Reko.Core.Program program, bool enabled, string? text)
+    {
+        var old = program.User.OnLoadedScript;
+        program.User.OnLoadedScript = !enabled && string.IsNullOrEmpty(text) ? null : new Script_v2
+        {
+            Enabled = enabled, Script = text, Interpreter = old?.Interpreter, ArchitectureId = old?.ArchitectureId
+        };
     }
 
     private Decompiler EnsureCurrentStage(Session session) => session.Info.AnalysisStage switch

@@ -57,6 +57,7 @@ public sealed record ProgramProperties(Guid ProgramId, string Name, string Path,
     IReadOnlyDictionary<string, AnalysisSetting[]>? PlatformSettings = null,
     IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null,
     AssemblyOutputOptions? AssemblyOutput = null);
+public sealed record SetOnLoadScriptRequest(Guid SessionId, Guid ProgramId, bool Enabled, string? Script, long ExpectedRevision);
 public sealed record SetProgramPropertiesRequest(Guid SessionId, Guid ProgramId, string Platform, string? OutputFilePolicy,
     IReadOnlyList<string> Heuristics, bool OnLoadScriptEnabled, string? OnLoadScript, long ExpectedRevision,
     IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null,

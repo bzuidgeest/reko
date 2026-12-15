@@ -58,7 +58,7 @@ public sealed partial class DecompilerTools(HostClient client)
     public Task<ProjectDetails> ProjectDetails(Guid sessionId, CancellationToken cancellationToken) =>
         client.GetProjectDetailsAsync(sessionId, cancellationToken);
 
-    [McpServerTool(Name = "reko_edit_project_input"), Description("Add or remove a binary, metadata file or script before analysis. Requires the current revision. Removal never deletes files.")]
+    [McpServerTool(Name = "reko_edit_project_input"), Description("Add or remove a binary or metadata file before analysis, or a trusted script whenever analysis is idle. Adding scripts executes them on the host. Requires the current revision. Removal never deletes files.")]
     public Task<SessionInfo> EditProjectInput(Guid sessionId, ProjectInputKind kind, string path, bool add,
         long expectedRevision, CancellationToken cancellationToken) =>
         client.EditProjectInputAsync(new(sessionId, kind, path, add, expectedRevision), cancellationToken);
@@ -259,7 +259,19 @@ public sealed partial class DecompilerTools(HostClient client)
         bool errors = true, bool warnings = true, bool information = true) =>
         client.GetDiagnosticsAsync(new(sessionId, new(errors, warnings, information)), cancellationToken);
 
-    [McpServerTool(Name = "reko_read_project_file"), Description("Read a project script or metadata file using the absolute path from a diagnostic target or stack frame. Lines are one-based.")]
+    [McpServerTool(Name = "reko_set_on_load_script"), Description("Change only a program's OllyScript and enabled flag while idle. Read reko_program_properties first. Save and reopen the project to run the enabled script on the host.")]
+    public Task<SessionInfo> SetOnLoadScript(Guid sessionId, Guid programId, bool enabled, string? script, long expectedRevision, CancellationToken cancellationToken) =>
+        client.SetOnLoadScriptAsync(new(sessionId, programId, enabled, script, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_create_script"), Description("Create a new .py file from Reko's Python event template and add it to an idle project. Supply a new absolute host path. Scripts execute on the host.")]
+    public Task<SessionInfo> CreateScript(Guid sessionId, string path, long expectedRevision, CancellationToken cancellationToken) =>
+        client.CreateScriptAsync(new(sessionId, path, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_write_script"), Description("Save and evaluate a trusted project script on the host while analysis is idle. Use the revision from reko_read_project_file. Restart analysis to repeat past events.")]
+    public Task<SessionInfo> WriteScript(Guid sessionId, string path, string text, long expectedRevision, CancellationToken cancellationToken) =>
+        client.WriteScriptAsync(new(sessionId, path, text, expectedRevision), cancellationToken);
+
+    [McpServerTool(Name = "reko_read_project_file"), Description("Read a project script or metadata file using the absolute path from reko_project_details, a diagnostic target or a stack frame. Lines are one-based.")]
     public Task<ProjectFileText> ReadProjectFile(Guid sessionId, string path, CancellationToken cancellationToken) =>
         client.ReadProjectFileAsync(new(sessionId, path), cancellationToken);
 
