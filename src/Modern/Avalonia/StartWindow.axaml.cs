@@ -71,15 +71,16 @@ public partial class StartWindow : Window
         Recent.Children.Clear();
         foreach (var project in workspace.AvailableProjects)
         {
+            if (workspace.IsHiddenOnStart(project.Id)) continue;
             var path = project.ProjectPath ?? project.InputPath;
             if (Matches(path) || Matches(project.InputPath))
-                AddEntry(Shared, path, $"{project.AnalysisStage}  ·  Revision {project.Revision}",
+                AddEntry(Shared, new RecentInput(path), project.Id, $"{project.AnalysisStage}  ·  Revision {project.Revision}",
                     () => workspace.JoinProjectAsync(project.Id));
         }
         foreach (var file in workspace.RecentInputs)
         {
             if (Matches(file.Path))
-                AddEntry(Recent, file.Path, null, () => workspace.OpenRecentCommand.ExecuteAsync(file));
+                AddEntry(Recent, file, null, null, () => workspace.OpenRecentCommand.ExecuteAsync(file));
         }
         if (query.Length > 0) Shared.IsVisible = Recent.IsVisible = true;
         SetHeading(SharedHeader, Shared, "Open projects");
@@ -106,8 +107,9 @@ public partial class StartWindow : Window
         SetHeading(RecentHeader, Recent, "Recent projects");
     }
 
-    private void AddEntry(StackPanel list, string path, string? detail, Func<Task> open)
+    private void AddEntry(StackPanel list, RecentInput input, Guid? sessionId, string? detail, Func<Task> open)
     {
+        var path = input.Path;
         var title = new DockPanel();
         if (detail is not null)
         {
@@ -127,6 +129,18 @@ public partial class StartWindow : Window
         };
         AutomationPropertiesHelper.SetName(button, path);
         ToolTip.SetTip(button, path);
+        var remove = new MenuItem { Header = "Remove from list" };
+        remove.Click += (_, _) =>
+        {
+            if (workspace is null || !Choices.IsEnabled) return;
+            try
+            {
+                workspace.RemoveFromStart(input, sessionId);
+                RefreshLists();
+            }
+            catch (Exception ex) { workspace.ReportWorkspaceError(ex); }
+        };
+        button.ContextMenu = new ContextMenu { Items = { remove } };
         button.Click += async (_, _) => await OpenAsync(open);
         list.Children.Add(button);
     }

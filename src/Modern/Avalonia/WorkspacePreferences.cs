@@ -20,7 +20,7 @@ public sealed class WorkspacePreferences
         if (File.Exists(path))
             Data = JsonSerializer.Deserialize<PreferencesData>(File.ReadAllText(path), json)
                 ?? throw new InvalidDataException($"Invalid workspace preferences: {path}");
-        if (Data.RecentInputs is null || Data.RecentInputs.Any(item => item is null || string.IsNullOrWhiteSpace(item.Path))
+        if (Data.HiddenStartProjects is null || Data.RecentInputs is null || Data.RecentInputs.Any(item => item is null || string.IsNullOrWhiteSpace(item.Path))
             || Data.Theme is not ("System" or "Light" or "Dark")
             || !double.IsFinite(Data.Width) || Data.Width < 800 || Data.Width > 16384
             || !double.IsFinite(Data.Height) || Data.Height < 500 || Data.Height > 16384
@@ -30,13 +30,31 @@ public sealed class WorkspacePreferences
 
     public PreferencesData Data { get; private set; } = new();
 
-    public void Remember(RecentInput input)
+    private IEnumerable<RecentInput> ExceptInput(RecentInput input)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var items = Data.RecentInputs.Where(item => !string.Equals(item.Path, input.Path, comparison)
-            || !(item.Fragments ?? []).SequenceEqual(input.Fragments ?? []))
-            .Prepend(input).Take(9).ToArray();
-        Data = Data with { RecentInputs = items };
+        return Data.RecentInputs.Where(item => !string.Equals(item.Path, input.Path, comparison)
+            || !(item.Fragments ?? []).SequenceEqual(input.Fragments ?? []));
+    }
+
+    public void Remember(RecentInput input, Guid? sessionId = null)
+    {
+        Data = Data with
+        {
+            RecentInputs = ExceptInput(input).Prepend(input).Take(9).ToArray(),
+            HiddenStartProjects = Data.HiddenStartProjects.Where(id => id != sessionId).ToArray()
+        };
+        Save();
+    }
+
+    public void RemoveFromStart(RecentInput input, Guid? sessionId)
+    {
+        Data = Data with
+        {
+            RecentInputs = ExceptInput(input).ToArray(),
+            HiddenStartProjects = sessionId is { } id
+                ? Data.HiddenStartProjects.Append(id).Distinct().ToArray() : Data.HiddenStartProjects
+        };
         Save();
     }
 
@@ -98,6 +116,7 @@ public sealed record PreferencesData
     public double Height { get; init; } = 850;
     public bool Maximized { get; init; }
     public IReadOnlyList<RecentInput> RecentInputs { get; init; } = [];
+    public IReadOnlyList<Guid> HiddenStartProjects { get; init; } = [];
     public LayoutState? Layout { get; init; }
     public IReadOnlyList<string>? SearchAreas { get; init; }
 }

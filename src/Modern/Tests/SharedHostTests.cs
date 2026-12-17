@@ -148,6 +148,63 @@ public sealed partial class HostWorkflowTests
     });
 
     [AvaloniaTest]
+    public Task SharedHostStartWindowRemovesLocalEntriesAndKeepsHostProject() => WithSharedHost(async (host, token) =>
+    {
+        var gui = await host.ConnectOrStartAsync(token);
+        var project = await gui.OpenBinaryAsync(binary, token);
+        var path = Path.Combine(SharedHost.Home, "workspace.json");
+        var prefs = new WorkspacePreferences(path);
+        prefs.Remember(new(project.ProjectPath!));
+        prefs.Remember(new(Path.Combine(SharedHost.Home, "moved.dcproject")));
+        var pending = new TaskCompletionSource<string?>();
+        using var model = new MainViewModel(gui, () => pending.Task, preferences: prefs);
+        await model.ConnectAsync();
+        var start = new StartWindow();
+        start.Show();
+        try
+        {
+            start.Attach(model, () => Assert.Fail("Removing a project must not open it."));
+            var shared = start.FindControl<StackPanel>("Shared")!;
+            var recent = start.FindControl<StackPanel>("Recent")!;
+            static void Remove(Button row)
+            {
+                var item = row.ContextMenu!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Remove from list"));
+                item.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            }
+            Remove(recent.Children.OfType<Button>().First());
+            Assert.That(new WorkspacePreferences(path).Data.RecentInputs.Single().Path, Is.EqualTo(project.ProjectPath));
+            var open = start.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Open a binary")
+                .FindAncestorOfType<Button>()!;
+            open.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            start.UpdateLayout();
+            foreach (var button in new[] { shared.Children.OfType<Button>().Single(), start.FindControl<Button>("SharedHeader")! })
+            {
+                Assert.That(button.IsEffectivelyEnabled, Is.False);
+                var presenter = button.GetVisualDescendants().OfType<global::Avalonia.Controls.Presenters.ContentPresenter>().First();
+                Assert.That((presenter.Background as global::Avalonia.Media.ISolidColorBrush)?.Color.A, Is.EqualTo(0));
+            }
+            pending.SetResult(null);
+            while (!open.IsEffectivelyEnabled) await Task.Delay(10, token);
+            Remove(shared.Children.OfType<Button>().Single());
+            await model.RefreshCommand.ExecuteAsync(null);
+            Assert.That(shared.Children.OfType<Button>(), Is.Empty);
+            Assert.That(recent.Children.OfType<Button>(), Is.Empty);
+            var saved = new WorkspacePreferences(path);
+            Assert.That(saved.Data.HiddenStartProjects, Does.Contain(project.Id));
+            Assert.That(saved.Data.RecentInputs, Is.Empty);
+            Assert.That(File.Exists(project.ProjectPath), Is.True);
+            Assert.That((await gui.ListSessionsAsync(token)).Single().Id, Is.EqualTo(project.Id));
+            await model.JoinProjectAsync(project.Id);
+            Assert.That(new WorkspacePreferences(path).Data.HiddenStartProjects, Is.Empty);
+        }
+        finally
+        {
+            pending.TrySetResult(null);
+            start.Close();
+        }
+    });
+
+    [AvaloniaTest]
     public Task SharedHostStartWindowWaitsForSelection() => WithSharedHost(async (host, token) =>
     {
         var gui = await host.ConnectOrStartAsync(token);

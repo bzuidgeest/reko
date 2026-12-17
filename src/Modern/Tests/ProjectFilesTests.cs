@@ -46,29 +46,6 @@ public sealed partial class HostWorkflowTests
     });
 
     [Test]
-    public Task ProjectFilesRestoreLegacyProductsWithoutReanalysis() => WithSharedHost(async (host, token) =>
-    {
-        var path = Path.Combine(SharedHost.Home, "Original.dcproject");
-        var gui = await host.ConnectOrStartAsync(token);
-        var created = await gui.OpenBinaryAsync(binary, token, path);
-        var job = await gui.WaitForJobAsync((await gui.DecompileAsync(created.Id, token)).Id, token);
-        Assert.That(job.State, Is.EqualTo(JobState.Completed), job.Error);
-        var project = File.ReadAllText(path);
-        var output = (await gui.ListOutputsAsync(created.Id, token)).First(o => o.Name.EndsWith(".c"));
-        var file = Path.Combine(created.OutputDirectory!, "01-return42.elf", output.Name);
-        var text = File.ReadAllText(file);
-        Assert.That(await host.ShutdownAsync(token), Is.True);
-        // Model the pre-project layout inside this test's private store.
-        var old = Path.Combine(host.Store, created.Id.ToString("N"), created.Programs.Single().Id.ToString("N"));
-        Directory.Move(created.OutputDirectory!, old);
-        var restored = await host.ConnectOrStartAsync(token);
-        Assert.That((await restored.GetSessionAsync(created.Id, token)).JobId, Is.EqualTo(job.Id));
-        Assert.That(File.ReadAllText(file), Is.EqualTo(text));
-        Assert.That(File.ReadAllText(path), Is.EqualTo(project));
-        Assert.That(Directory.Exists(old), Is.True);
-    });
-
-    [Test]
     public Task ProjectFilesMcpOutputFollowsSaveAsAndSurvivesClose() => WithSharedHost(async (host, token) =>
     {
         var path = Path.Combine(SharedHost.Home, "Output test", "First.dcproject");

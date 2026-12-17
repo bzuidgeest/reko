@@ -66,6 +66,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         this.chooseRawOptions = chooseRawOptions;
         this.chooseProjectPath = chooseProjectPath;
         this.preferences = preferences;
+        hiddenStartProjects = new(preferences?.Data.HiddenStartProjects ?? []);
         token = lifetime.Token;
         factory = new WorkspaceLayout(this);
         layout = factory.CreateLayout();
@@ -598,14 +599,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await ApplyStateAsync(await client.GetStateAsync(token));
         var session = AvailableProjects.FirstOrDefault(s => s.Id == id)
             ?? throw new InvalidOperationException("The selected project was closed by another client.");
-        // Old session manifests may predate automatic project creation.
-        if (session.ProjectPath is null && chooseProjectPath is not null)
-        {
-            var path = await chooseProjectPath(Path.ChangeExtension(Path.GetFileName(session.InputPath), ".dcproject"));
-            if (path is null) return;
-            await client.SaveProjectAsync(new(session.Id, path, session.Revision), token);
-            session = await client.GetSessionAsync(session.Id, token);
-        }
         await ActivateProjectAsync(session);
         if (session.ProjectPath is { } project) RememberRecent(new(project));
         Status = $"Opened {session.ProjectPath ?? session.InputPath}";
@@ -676,10 +669,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RememberRecent(new(session.ProjectPath ?? input.Path));
     }
 
+    private readonly HashSet<Guid> hiddenStartProjects;
+    internal bool IsHiddenOnStart(Guid id) => hiddenStartProjects.Contains(id);
+
+    internal void RemoveFromStart(RecentInput input, Guid? sessionId)
+    {
+        preferences?.RemoveFromStart(input, sessionId);
+        if (sessionId is { } id) hiddenStartProjects.Add(id);
+        if (preferences is not null) ReloadRecentInputs(preferences);
+        else RecentInputs.Remove(input);
+    }
+
     private void RememberRecent(RecentInput input)
     {
+        if (SelectedSession is { } session) hiddenStartProjects.Remove(session.Id);
         if (preferences is null) return;
-        preferences.Remember(input);
+        preferences.Remember(input, SelectedSession?.Id);
+        ReloadRecentInputs(preferences);
+    }
+
+    private void ReloadRecentInputs(WorkspacePreferences preferences)
+    {
         RecentInputs.Clear();
         foreach (var item in preferences.Data.RecentInputs) RecentInputs.Add(item);
     }

@@ -35,14 +35,9 @@ public sealed class SharedProjects(HostClient client)
     }
 
     [McpServerTool(Name = "reko_select_session"),
-     Description("Select an open project. Use reko_save_project first for a legacy session with no projectPath. Returns its current session, programs and revision. Use the returned ID explicitly for subsequent session tools.")]
+     Description("Select an open project. Returns its current session, programs and revision. Use the returned ID explicitly for subsequent session tools.")]
     public async Task<SessionInfo> Select(Guid sessionId, CancellationToken cancellationToken)
-    {
-        var session = await client.GetSessionAsync(sessionId, cancellationToken);
-        if (session.ProjectPath is null)
-            throw new McpException("Save this legacy session with reko_save_project and an absolute .dcproject path before selecting it.");
-        return Remember(session);
-    }
+        => Remember(await client.GetSessionAsync(sessionId, cancellationToken));
 
     internal SessionInfo Remember(SessionInfo session)
     {

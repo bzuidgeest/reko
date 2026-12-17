@@ -416,25 +416,23 @@ public sealed partial class HostWorkflowTests
     }
 
     [Test]
-    public async Task LegacyCompletedSessionRestoresAsCompleted()
+    public async Task RestoreSkipsEntriesWithoutAProjectAndLeavesFilesUntouched()
     {
-        var store = Path.Combine(directory, $"legacy-{Guid.NewGuid():N}");
-        SessionInfo session;
+        var store = Path.Combine(directory, $"restore-{Guid.NewGuid():N}");
+        SessionInfo project, unnamed;
         await using (var first = new SessionManager(runtime!, store))
         {
-            session = await first.OpenAsync(binary);
-            var job = first.Start(session.Id);
-            while (first.GetJob(job.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
-            Assert.That(first.GetJob(job.Id).State, Is.EqualTo(JobState.Completed));
+            project = await first.OpenAsync(binary);
+            unnamed = await first.OpenAsync(binary);
         }
-        var path = Path.Combine(store, session.Id.ToString("N"), "session.json");
+        var path = Path.Combine(store, unnamed.Id.ToString("N"), "session.json");
         var manifest = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-        manifest.Remove("savedAnalysisStage");
-        manifest["info"]!.AsObject().Remove("analysisStage");
-        File.WriteAllText(path, manifest.ToJsonString(WireProtocol.Json));
+        manifest["info"]!.AsObject().Remove("projectPath");
+        var original = manifest.ToJsonString(WireProtocol.Json);
+        File.WriteAllText(path, original);
         await using var second = new SessionManager(runtime!, store);
-        Assert.That(second.GetSession(session.Id).AnalysisStage, Is.EqualTo(AnalysisStage.Completed));
-        Assert.That(second.ListOutputs(session.Id), Is.Not.Empty);
+        Assert.That(second.ListSessions().Single().Id, Is.EqualTo(project.Id));
+        Assert.That(File.ReadAllText(path), Is.EqualTo(original));
     }
 
     [Test]

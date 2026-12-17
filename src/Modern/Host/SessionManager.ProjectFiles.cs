@@ -88,33 +88,6 @@ public sealed partial class SessionManager
     private static string ProgramDirectory(SessionInfo info, int index) =>
         Path.Combine(info.OutputDirectory!, $"{index + 1:D2}-{SafeName(info.Programs[index].Name)}");
 
-    // Older builds stored all generated files beside the recovery manifest.
-    // Recreate missing text products without loading the engine or editing the project.
-    private static void RestoreLegacyProducts(Session session, string storeDirectory)
-    {
-        var info = session.Info;
-        if (info.OutputDirectory is not { } root || Directory.Exists(root) || !File.Exists(info.ProjectPath)
-            || !info.Programs.Any(p => Directory.Exists(Path.Combine(storeDirectory, p.Id.ToString("N")))))
-            return;
-        try
-        {
-            Prepare(root);
-            for (var index = 0; index < info.Programs.Count; ++index)
-            {
-                var directory = Prepare(ProgramDirectory(info, index));
-                foreach (var (output, text) in session.Outputs.Values.Where(x => x.Info.ProgramId == info.Programs[index].Id))
-                {
-                    var path = Path.Combine(directory, Path.GetFileName(output.Name));
-                    if (!File.Exists(path)) WriteAtomically(path, Encoding.UTF8.GetBytes(text), overwrite: false);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or RequestException)
-        {
-            Console.Error.WriteLine($"Could not restore project output to {root}: {ex.Message}");
-        }
-    }
-
     private static void ConfigureOutputs(SessionInfo info, Project project, IServiceProvider services)
     {
         if (info.OutputDirectory is not { } root) return;

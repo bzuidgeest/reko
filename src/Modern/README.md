@@ -75,6 +75,11 @@ after the first client exits. One host serves all projects in the selected store
   raw image or assembler file. **Alt+S** searches both lists by name or path.
   Cancelling a file dialog returns here. **Continue without a project** opens
   an empty workspace. Closing the start window exits this GUI.
+- Right-click an entry on **Get started** and choose **Remove from list**.
+  Removing a recent project clears its history entry. Removing an open project
+  hides it from this start window and future launches, and clears its matching
+  recent entry. The files and host session remain available. Open the project
+  again through **File > Open projects** to restore it to the start window.
 - The project tree shows only projects you join or open in this window. Saved
   documents for the first selected project reopen after selection. Use
   **File > Open projects** to join another session at any time.
@@ -582,12 +587,9 @@ The project records relative paths where possible. Closing a project preserves
 its file and generated products. Save As copies cached text products to the
 new location. Existing resources and debug files stay in the original folder.
 
-When opening a legacy session without a project, choose a project file in the
-GUI or use `reko_save_project` with a path and current revision before selecting
-it through MCP. For older saved projects with a private output directory, the
-host restores cached text products if the new output folder is absent. Save
-the project once to update the output paths in its XML. Regenerate resources
-and debug files with a new analysis.
+The host restores project-backed sessions only. It skips entries without a
+project path and leaves their files untouched. Startup does not recreate
+generated files from cached results.
 
 Input binaries are **referenced, not copied**. Their SHA-256 fingerprints,
 including explicit project metadata and script inputs, are checked when a
