@@ -40,6 +40,7 @@ public sealed partial class HostWorkflowTests
     private HostClient client = null!;
     private ConnectionOptions connection = null!;
     private string binary = null!;
+    private readonly string? oldProjects = Environment.GetEnvironmentVariable("REKO_PROJECTS_DIRECTORY");
 
     [AvaloniaTest]
     public async Task WorkspaceDialogsShowDraftsAndRestoreAppearance()
@@ -177,10 +178,10 @@ public sealed partial class HostWorkflowTests
         await model.OpenCommand.ExecuteAsync(null);
         var opened = model.SelectedSession!;
         Assert.That(opened.Programs.Single().Architecture, Is.Not.Empty);
-        Assert.That(model.RecentInputs.Single().Fragments, Is.EqualTo(new[] { member.Fragment }));
+        Assert.That(model.RecentInputs.Single().Path, Is.EqualTo(opened.ProjectPath));
         dialogs.ArchiveChoice = _ => null;
         await model.OpenRecentCommand.ExecuteAsync(model.RecentInputs.Single());
-        Assert.That(model.SelectedSession!.Id, Is.Not.EqualTo(opened.Id));
+        Assert.That(model.SelectedSession!.Id, Is.EqualTo(opened.Id));
         var second = new HostClient(connection);
         var regions = await second.GetSegmentsAsync(new(opened.Id, opened.Programs.Single().Id));
         Assert.That(regions, Is.Not.Empty);
@@ -218,6 +219,7 @@ public sealed partial class HostWorkflowTests
             ?? Path.Combine(root, "src/Drivers/CmdLine/bin/x64/Release/net10.0");
         runtime = new EngineRuntime(engine);
         Directory.CreateDirectory(directory);
+        Environment.SetEnvironmentVariable("REKO_PROJECTS_DIRECTORY", Path.Combine(directory, "Projects"));
         binary = Path.Combine(directory, "return42.elf");
         WriteElf(binary);
         connection = new(CreateEndpoint(), Guid.NewGuid().ToString("N"));
@@ -231,6 +233,7 @@ public sealed partial class HostWorkflowTests
     [OneTimeTearDown]
     public async Task StopHost()
     {
+        Environment.SetEnvironmentVariable("REKO_PROJECTS_DIRECTORY", oldProjects);
         stop.Cancel();
         if (serving is not null)
             await serving;
@@ -1555,7 +1558,7 @@ public sealed partial class HostWorkflowTests
                 Is.EqualTo(Dock.Model.Core.DocumentLayoutMode.Mdi));
             selected = raw;
             await model.OpenRawCommand.ExecuteAsync(null);
-            Assert.That(model.RecentInputs.Select(item => item.Path), Is.EqualTo(new[] { raw, binary }));
+            Assert.That(model.RecentInputs.Select(item => item.Path), Is.EqualTo(new[] { model.SelectedSession!.ProjectPath, model.Sessions.Single(s => s.Id == sessionId).ProjectPath }));
         }
         finally
         {
@@ -1566,7 +1569,7 @@ public sealed partial class HostWorkflowTests
         Assert.That(loaded.Data.Theme, Is.EqualTo("Light"));
         Assert.That(loaded.Data.Layout, Is.Not.Null);
         Assert.That(loaded.Data.Layout!.Windows, Has.Count.EqualTo(1));
-        Assert.That(loaded.Data.RecentInputs[0].Raw?.Architecture, Is.EqualTo("x86-protected-32"));
+        Assert.That(loaded.Data.RecentInputs[0].Path, Does.EndWith(".dcproject"));
         using var reopened = new MainViewModel(client, () => Task.FromResult<string?>(null), preferences: loaded);
         var restoredWindow = new MainWindow(loaded) { DataContext = reopened };
         restoredWindow.Show();
@@ -1675,14 +1678,16 @@ public sealed partial class HostWorkflowTests
         var dialogs = new ScriptedDialogs();
         var projectPath = Path.Combine(directory, $"browser-{Guid.NewGuid():N}.dcproject");
         using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
-            chooseProjectPath: () => Task.FromResult<string?>(projectPath), dialogs: dialogs);
+            chooseProjectPath: _ => Task.FromResult<string?>(projectPath), dialogs: dialogs);
         var window = new MainWindow { DataContext = model };
         window.Show();
         try
         {
             await model.ConnectAsync();
             await model.OpenCommand.ExecuteAsync(null);
-            Assert.That(model.WindowTitle, Is.EqualTo("main.exe - Reko Decompiler"));
+            Assert.That(model.WindowTitle, Is.EqualTo($"{Path.GetFileName(projectPath)} - Reko Decompiler"));
+            Assert.That(File.Exists(projectPath), Is.True);
+            Assert.That(model.ProjectNodes.Single(n => n.SessionId == model.SelectedSession!.Id).Title, Is.EqualTo(Path.GetFileName(projectPath)));
             dialogs.Properties = properties => new(properties.Platform, "Segment", ["shingle"], false, null);
             var programNode = model.ProjectNodes.Single(node => node.SessionId == model.SelectedSession!.Id).Children.Single(node => node.Kind == "Program");
             model.SelectedProjectNode = programNode;
@@ -2219,9 +2224,8 @@ public sealed partial class HostWorkflowTests
         await using (var first = new SessionManager(runtime!, store))
         {
             var session = await first.OpenAsync(binary);
-            Assert.That(session.ProjectPath, Is.Null);
-            var unnamed = Assert.ThrowsAsync<RequestException>(() => first.SaveProjectAsync(new(session.Id, null, session.Revision)));
-            Assert.That(unnamed!.Code, Is.EqualTo("NoProjectPath"));
+            Assert.That(File.Exists(session.ProjectPath), Is.True);
+            Assert.That(session.ProjectPath, Does.StartWith(Path.Combine(directory, "Projects")));
             await first.SaveProjectAsync(new(session.Id, projectPath, session.Revision));
             Assert.That(first.GetSession(session.Id).ProjectPath, Is.EqualTo(projectPath));
             var project = await first.OpenAsync(projectPath);
@@ -2529,7 +2533,7 @@ public sealed partial class HostWorkflowTests
         File.WriteAllText(source, "\t.i86\n\tret\n");
         var dialogs = new ScriptedDialogs { Assembler = (source, "x86-real-16", "0800:0100") };
         using var model = new MainViewModel(client, () => Task.FromResult<string?>(path),
-            chooseProjectPath: () => Task.FromResult<string?>(path), dialogs: dialogs);
+            chooseProjectPath: _ => Task.FromResult<string?>(path), dialogs: dialogs);
         await model.ConnectAsync();
         await model.OpenAssemblerCommand.ExecuteAsync(null);
         Assert.That(model.SelectedSession!.IsAssembled, Is.True, model.Status);

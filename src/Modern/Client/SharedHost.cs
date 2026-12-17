@@ -195,7 +195,7 @@ public sealed class SharedHost
             if (!File.Exists(entry) && StoreAvailable()) return true;
             await Task.Delay(100, token);
         }
-        throw new TimeoutException("The shared host is still shutting down.");
+        throw new TimeoutException("The Reko host is still shutting down.");
     }
 
     private async Task StartAsync(CancellationToken token)
@@ -223,6 +223,6 @@ public sealed class SharedHost
         var error = launcher.StandardError.ReadToEndAsync(token);
         await launcher.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(45), token);
         if (launcher.ExitCode != 0)
-            throw new IOException($"Could not launch the shared host: {await error}");
+            throw new IOException($"Could not launch the Reko host: {await error}");
     }
 }

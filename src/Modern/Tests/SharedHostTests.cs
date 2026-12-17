@@ -135,7 +135,7 @@ public sealed partial class HostWorkflowTests
             await Pick("Open new project…");
             Assert.That(model.SelectedSession!.Id, Is.Not.EqualTo(id), model.Status);
             Assert.That(model.ProjectNodes.Single().SessionId, Is.EqualTo(model.SelectedSession.Id));
-            await Pick("Join project");
+            await Pick("Open project");
             Assert.That(model.SelectedSession!.Id, Is.EqualTo(id));
             Assert.That(model.SelectedProjectNode!.SessionId, Is.EqualTo(id));
             await using var restarted = await StartAdapter(token);

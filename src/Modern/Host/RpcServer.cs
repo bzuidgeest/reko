@@ -127,7 +127,7 @@ public sealed class RpcServer
                 "host.shutdown" when shared => Read<HostShutdown>(request).InstanceId == sessions.InstanceId
                     ? true : throw new RequestException("WrongInstance", "The host instance changed."),
                 "host.info" => new HostInfo(WireProtocol.Version, runtime.DirectoryPath, sessions.InstanceId, EngineVersion),
-                "sessions.open-or-browse" => await sessions.OpenOrBrowseAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
+                "sessions.open-or-browse" or "sessions.create-or-browse" => await sessions.OpenOrBrowseAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
                 "host.symbol-sources" => await sessions.GetSymbolSourcesAsync().WaitAsync(cancellation),
                 "host.symbol-classes" => await sessions.GetSymbolClassesAsync(Read<SymbolAssembly>(request)).WaitAsync(cancellation),
                 "types.check" => await sessions.CheckTypeAsync(Read<TypeCheckRequest>(request)).WaitAsync(cancellation),
@@ -136,7 +136,7 @@ public sealed class RpcServer
                 "state.snapshot" => sessions.GetState(),
                 "state.changes" => await sessions.GetChangesAsync(Read<ChangeRequest>(request), cancellation),
                 "sessions.list" => sessions.ListSessions(),
-                "sessions.open" => await sessions.OpenAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
+                "sessions.open" or "sessions.create" => await sessions.OpenAsync(Read<OpenBinaryRequest>(request)).WaitAsync(cancellation),
                 "sessions.get" => sessions.GetSession(Read<SessionRequest>(request).SessionId),
                 "sessions.project-details" => await sessions.GetProjectDetailsAsync(Read<SessionRequest>(request)).WaitAsync(cancellation),
                 "sessions.edit-input" => await sessions.EditProjectInputAsync(Read<ProjectInputRequest>(request)).WaitAsync(cancellation),

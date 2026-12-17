@@ -10,7 +10,7 @@ namespace Reko.Modern.Avalonia;
 // null dismisses the picker, Guid.Empty opens the existing file dialog.
 internal sealed class ProjectPicker : DialogBase
 {
-    public ProjectPicker(MainViewModel workspace) : base("Shared projects", 630, 390)
+    public ProjectPicker(MainViewModel workspace) : base("Open projects", 630, 390)
     {
         MinWidth = 440;
         MinHeight = 250;
@@ -33,8 +33,8 @@ internal sealed class ProjectPicker : DialogBase
                 };
             })
         };
-        AutomationPropertiesHelper.SetName(projects, "Shared projects");
-        var join = new Button { Content = "Join project", IsEnabled = projects.SelectedItem is SessionInfo, IsDefault = workspace.AvailableProjects.Count > 0 };
+        AutomationPropertiesHelper.SetName(projects, "Open projects");
+        var join = new Button { Content = "Open project", IsEnabled = projects.SelectedItem is SessionInfo, IsDefault = workspace.AvailableProjects.Count > 0 };
         var open = new Button { Content = "Open new project…", IsDefault = workspace.AvailableProjects.Count == 0 };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         void Join()
@@ -48,7 +48,7 @@ internal sealed class ProjectPicker : DialogBase
         open.Click += (_, _) => Close((Guid?)Guid.Empty);
         var empty = new TextBlock
         {
-            Text = "No shared projects yet. Open a file to start one.",
+            Text = "No projects open. Open a file to start one.",
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false, IsVisible = projects.ItemCount == 0
         };
@@ -58,7 +58,7 @@ internal sealed class ProjectPicker : DialogBase
         };
         var heading = new TextBlock
         {
-            Text = "Join a project on this host or open a binary or project file.",
+            Text = "Choose an open project or browse for a binary or project file.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
         };
         var actions = Buttons(cancel, open, join);

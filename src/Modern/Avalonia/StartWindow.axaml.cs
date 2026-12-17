@@ -72,7 +72,7 @@ public partial class StartWindow : Window
         foreach (var project in workspace.AvailableProjects)
         {
             var path = project.ProjectPath ?? project.InputPath;
-            if (Matches(path))
+            if (Matches(path) || Matches(project.InputPath))
                 AddEntry(Shared, path, $"{project.AnalysisStage}  ·  Revision {project.Revision}",
                     () => workspace.JoinProjectAsync(project.Id));
         }
@@ -82,10 +82,10 @@ public partial class StartWindow : Window
                 AddEntry(Recent, file.Path, null, () => workspace.OpenRecentCommand.ExecuteAsync(file));
         }
         if (query.Length > 0) Shared.IsVisible = Recent.IsVisible = true;
-        SetHeading(SharedHeader, Shared, "Shared projects");
-        SetHeading(RecentHeader, Recent, "Recent files");
-        if (Shared.Children.Count == 0) AddHint(Shared, query.Length > 0 ? "No matching projects" : "No shared projects yet");
-        if (Recent.Children.Count == 0) AddHint(Recent, query.Length > 0 ? "No matching files" : "No recent files yet");
+        SetHeading(SharedHeader, Shared, "Open projects");
+        SetHeading(RecentHeader, Recent, "Recent projects");
+        if (Shared.Children.Count == 0) AddHint(Shared, query.Length > 0 ? "No matching projects" : "No projects open");
+        if (Recent.Children.Count == 0) AddHint(Recent, query.Length > 0 ? "No matching projects" : "No recent projects yet");
     }
 
     private static void AddHint(StackPanel list, string text) =>
@@ -97,13 +97,13 @@ public partial class StartWindow : Window
     private void ToggleShared(object? sender, RoutedEventArgs e)
     {
         Shared.IsVisible = !Shared.IsVisible;
-        SetHeading(SharedHeader, Shared, "Shared projects");
+        SetHeading(SharedHeader, Shared, "Open projects");
     }
 
     private void ToggleRecent(object? sender, RoutedEventArgs e)
     {
         Recent.IsVisible = !Recent.IsVisible;
-        SetHeading(RecentHeader, Recent, "Recent files");
+        SetHeading(RecentHeader, Recent, "Recent projects");
     }
 
     private void AddEntry(StackPanel list, string path, string? detail, Func<Task> open)

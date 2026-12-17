@@ -9,12 +9,13 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto">
     <Menu x:Name="CommandsMenu">
       <MenuItem Header="_File">
-        <MenuItem Header="Shared _projects..." Click="SharedProjectsClicked" IsEnabled="{Binding IsConnected}" />
+        <MenuItem Header="Open _projects..." Click="SharedProjectsClicked" IsEnabled="{Binding IsConnected}" />
         <MenuItem Header="_Open..." Tag="Open" Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
         <MenuItem Header="Op_en As (raw image)..." Tag="OpenRaw" Command="{Binding OpenRawCommand}" />
         <MenuItem Header="Open asse_mbler file..." Tag="OpenAssembler" Command="{Binding OpenAssemblerCommand}" />
         <MenuItem Header="_Save" Tag="SaveProject" Command="{Binding SaveProjectCommand}" InputGesture="Ctrl+S" />
         <MenuItem Header="Save _As..." Tag="SaveProjectAs" Command="{Binding SaveProjectAsCommand}" InputGesture="Ctrl+Shift+S" />
+        <MenuItem Header="Open output folder" Click="OpenOutputFolderClicked" IsEnabled="{Binding !!SelectedSession.OutputDirectory}" />
         <MenuItem Header="Close projec_t" Tag="CloseProject" Command="{Binding CloseProjectCommand}" />
         <Separator />
         <MenuItem Header="New script file..." Tag="NewScript" Command="{Binding NewScriptCommand}" />
@@ -22,10 +23,10 @@
         <MenuItem Header="Add _metadata file..." Tag="AddMetadata" Command="{Binding AddMetadataCommand}" />
         <MenuItem Header="Add scri_pt file..." Tag="AddScript" Command="{Binding AddScriptCommand}" />
         <Separator />
-        <MenuItem Header="_Refresh sessions" InputGesture="Ctrl+R" Tag="Refresh" Command="{Binding RefreshCommand}" />
-        <MenuItem x:Name="RecentFilesMenu" Header="Recent _files" />
+        <MenuItem Header="_Refresh projects" InputGesture="Ctrl+R" Tag="Refresh" Command="{Binding RefreshCommand}" />
+        <MenuItem x:Name="RecentFilesMenu" Header="Recent _projects" />
         <Separator />
-        <MenuItem Header="Stop shared host and exit..." IsVisible="{Binding IsSharedHost}" IsEnabled="{Binding IsConnected}" Click="StopHostClicked" />
+        <MenuItem Header="Stop Reko host and exit..." IsVisible="{Binding IsSharedHost}" IsEnabled="{Binding IsConnected}" Click="StopHostClicked" />
         <MenuItem Header="E_xit" Click="ExitClicked" />
       </MenuItem>
       <MenuItem Header="_Edit">
@@ -114,7 +115,7 @@
     </Border>
     <DockControl Grid.Row="2" Layout="{Binding Layout}" />
     <TextBlock x:Name="StartupMessage" x:FieldModifier="internal" Grid.Row="2" Margin="24" TextWrapping="Wrap"
-               IsVisible="False" Text="Connecting to the shared Reko host…" />
+               IsVisible="False" Text="Connecting to the Reko host…" />
     <Border Grid.Row="3" Background="{DynamicResource ShellBar}" Padding="10,4">
       <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" />

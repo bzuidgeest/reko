@@ -130,6 +130,17 @@ public sealed partial class SessionManager : IAsyncDisposable
             ServiceContainer? services = null;
             try
             {
+                // Resolve on the engine queue so simultaneous frontend opens see one project.
+                if (request is { ReuseProject: true, ProjectPath: null, Raw: null, AssemblerArchitecture: null }
+                    && request.Fragments is not { Length: > 0 })
+                {
+                    var existing = sessions.Values.FirstOrDefault(s => PathComparer.Equals(s.Info.ProjectPath, Path.GetFullPath(path)));
+                    if (existing is not null)
+                    {
+                        completion.SetResult(new(existing.Info, null));
+                        return;
+                    }
+                }
                 var id = Guid.NewGuid();
                 var session = new Session(new(id, Path.GetFullPath(path), [], null, AnalysisOptions: new(),
                     IsAssembled: request.AssemblerArchitecture is not null), request with { Path = Path.GetFullPath(path) });
@@ -143,6 +154,13 @@ public sealed partial class SessionManager : IAsyncDisposable
                 {
                     if (stopping || worker.IsFaulted)
                         throw new RequestException("HostStopping", "The host is shutting down.");
+                    if (session.Info.ProjectPath is null)
+                    {
+                        var projectPath = NewProjectPath(request);
+                        session.Info = session.Info with { ProjectPath = projectPath };
+                        ConfigureOutputs(session.Info, session.Engine!.Project, services!);
+                        WriteAtomically(projectPath, SerializeProject(session, projectPath), overwrite: false);
+                    }
                     Save(session);
                     sessions[id] = session;
                     WatchScripts(session);
@@ -179,6 +197,8 @@ public sealed partial class SessionManager : IAsyncDisposable
         {
             if (stopping || worker.IsFaulted)
                 throw new RequestException("HostStopping", "The host is shutting down.");
+            if (session.Info.ProjectPath is null || !File.Exists(session.Info.ProjectPath))
+                throw new RequestException("NoProjectPath", "Save the project to a .dcproject file before starting analysis.");
             if (session.Job is { State: JobState.Queued or JobState.Running })
                 throw new RequestException("AlreadyStarted", "An analysis job is already running for this session.");
             if (session.Job is { State: not JobState.Completed })

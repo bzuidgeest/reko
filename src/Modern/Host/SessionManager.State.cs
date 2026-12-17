@@ -161,6 +161,7 @@ public sealed partial class SessionManager
                     Save(session);
                 }
             }
+            RestoreLegacyProducts(session, directory);
             sessions[id] = session;
         }
     }

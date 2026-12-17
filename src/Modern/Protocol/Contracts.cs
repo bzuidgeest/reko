@@ -27,7 +27,8 @@ public sealed record ProcessorSettings(IReadOnlyList<AnalysisSetting> Options, I
 public sealed record RawImageOptions(string Architecture, string Platform, string LoadAddress, string EntryPoint,
     IReadOnlyDictionary<string, string>? ProcessorOptions = null, IReadOnlyDictionary<string, string>? PlatformOptions = null);
 public sealed record OpenBinaryRequest(string Path, RawImageOptions? Raw = null, string? AssemblerArchitecture = null,
-    string? AssemblerLoadAddress = null, string[]? Fragments = null);
+    string? AssemblerLoadAddress = null, string[]? Fragments = null, string? ProjectPath = null,
+    bool ReuseProject = false);
 public sealed record OpenResult(SessionInfo? Session, ArchiveItem[]? Entries);
 public sealed record ArchiveItem(string Name, string? Fragment, long Length, ArchiveItem[]? Children);
 public sealed record SymbolProvider(string Name, string Description, string? Assembly = null);
@@ -88,7 +89,8 @@ public sealed record ProgramInfo(Guid Id, string Name, string Architecture);
 public sealed record ProgramDetails(Guid Id, string Name, string Architecture, string Platform, string Path,
     string[]? ArchiveFragments = null, string? AssemblerArchitecture = null, string? AssemblerLoadAddress = null);
 public sealed record ProjectDetails(Guid SessionId, string InputPath, IReadOnlyList<ProgramDetails> Programs,
-    IReadOnlyList<string> MetadataFiles, IReadOnlyList<string> ScriptFiles, long Revision);
+    IReadOnlyList<string> MetadataFiles, IReadOnlyList<string> ScriptFiles, long Revision,
+    string? ProjectPath = null, string? OutputDirectory = null);
 public enum ProjectInputKind { Binary, Metadata, Script }
 public sealed record ProjectInputRequest(Guid SessionId, ProjectInputKind Kind, string Path, bool Add, long ExpectedRevision);
 // Mirrors the Windows Forms decompiler phases: loaded, scanned, data flow analyzed, and types reconstructed and structured.
@@ -96,7 +98,10 @@ public enum AnalysisStage { Initial, Scanned, Analyzed, Completed }
 public sealed record RevisionRequest(Guid SessionId, long ExpectedRevision);
 public sealed record SessionInfo(Guid Id, string InputPath, IReadOnlyList<ProgramInfo> Programs, Guid? JobId, long Revision = 1,
     AnalysisOptions? AnalysisOptions = null, AnalysisStage AnalysisStage = AnalysisStage.Initial, string? ProjectPath = null,
-    bool IsAssembled = false);
+    bool IsAssembled = false)
+{
+    public string? OutputDirectory => ProjectPath is null ? null : Path.ChangeExtension(ProjectPath, ".reko");
+}
 public sealed record ProcedureInfo(Guid Id, Guid ProgramId, string Name, string Address, string? Signature = null,
     string? Segment = null, bool IsRoot = false, bool IsLeaf = false, bool DebugTrace = false)
 {

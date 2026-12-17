@@ -110,6 +110,17 @@ public partial class MainWindow : Window
             await model.JoinProjectAsync(id);
     }
 
+    private async void OpenOutputFolderClicked(object? sender, RoutedEventArgs e)
+    {
+        if (model?.SelectedSession?.OutputDirectory is not { } path) return;
+        try
+        {
+            if (!await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(path)))
+                throw new IOException($"Could not open the output folder: {path}");
+        }
+        catch (Exception ex) { model.ReportWorkspaceError(ex); }
+    }
+
     private async void StopHostClicked(object? sender, RoutedEventArgs e)
     {
         if (model is not null && await model.ConfirmShutdownAsync()) Close();
@@ -152,30 +163,4 @@ public partial class MainWindow : Window
     public Task<RawImageOptions?> ChooseRawOptionsAsync(FormatCatalog catalog) =>
         new RawImageDialog(catalog).ShowDialog<RawImageOptions?>(this);
 
-    public async Task<string?> ChooseProjectPathAsync()
-    {
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            Title = "Save Reko project as",
-            DefaultExtension = "dcproject",
-            SuggestedFileName = "project.dcproject",
-            ShowOverwritePrompt = true,
-            FileTypeChoices = [new FilePickerFileType("Reko project") { Patterns = ["*.dcproject"] }]
-        });
-        return file is null ? null : file.TryGetLocalPath()
-            ?? throw new InvalidOperationException("Only local project files can be saved by this host.");
-    }
-
-    public async Task<string?> ChooseBinaryAsync()
-    {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Open binary for decompilation",
-            AllowMultiple = false
-        });
-        if (files.Count == 0)
-            return null;
-        return files[0].TryGetLocalPath()
-            ?? throw new InvalidOperationException("Only local files can be opened by this host.");
-    }
 }

@@ -12,7 +12,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly HostClient client;
     private readonly Func<Task<string?>> chooseBinary;
     private readonly Func<FormatCatalog, Task<RawImageOptions?>>? chooseRawOptions;
-    private readonly Func<Task<string?>>? chooseProjectPath;
+    private readonly Func<string, Task<string?>>? chooseProjectPath;
     private readonly WorkspacePreferences? preferences;
     private readonly IWorkspaceDialogs? dialogs;
     private readonly CancellationTokenSource lifetime = new();
@@ -57,7 +57,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel(HostClient client, Func<Task<string?>> chooseBinary,
         Func<FormatCatalog, Task<RawImageOptions?>>? chooseRawOptions = null,
-        Func<Task<string?>>? chooseProjectPath = null, WorkspacePreferences? preferences = null,
+        Func<string, Task<string?>>? chooseProjectPath = null, WorkspacePreferences? preferences = null,
         IWorkspaceDialogs? dialogs = null)
     {
         this.dialogs = dialogs;
@@ -458,8 +458,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var state = await client.GetStateAsync(token);
         IsConnected = true;
         await ApplyStateAsync(state);
-        Status = IsSharedHost ? "Connected. Join a shared project or open a file."
-            : "Connected. Sessions and edits are shared with other clients.";
+        Status = IsSharedHost ? "Connected. Choose a project or open a file."
+            : "Connected to the Reko host.";
         if (!IsSharedHost) await RestoreSavedLayoutAsync();
         watching ??= WatchAsync();
     });
@@ -586,7 +586,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     internal async Task<bool> ConfirmShutdownAsync()
     {
         if (client.SharedInstanceId is not { } id || !IsConnected || IsBusy) return false;
-        if (await Dialogs.ConfirmAsync("Stop shared host?",
+        if (await Dialogs.ConfirmAsync("Stop Reko host?",
             "This disconnects all clients and interrupts running jobs. Saved projects and session data are retained. Stop the host and exit?") != ConfirmResult.Yes)
             return false;
         try { return await client.ShutdownAsync(id, token); }
@@ -598,8 +598,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await ApplyStateAsync(await client.GetStateAsync(token));
         var session = AvailableProjects.FirstOrDefault(s => s.Id == id)
             ?? throw new InvalidOperationException("The selected project was closed by another client.");
+        // Old session manifests may predate automatic project creation.
+        if (session.ProjectPath is null && chooseProjectPath is not null)
+        {
+            var path = await chooseProjectPath(Path.ChangeExtension(Path.GetFileName(session.InputPath), ".dcproject"));
+            if (path is null) return;
+            await client.SaveProjectAsync(new(session.Id, path, session.Revision), token);
+            session = await client.GetSessionAsync(session.Id, token);
+        }
         await ActivateProjectAsync(session);
-        Status = $"Joined {session.ProjectPath ?? session.InputPath}";
+        if (session.ProjectPath is { } project) RememberRecent(new(project));
+        Status = $"Opened {session.ProjectPath ?? session.InputPath}";
     }, busy: true);
 
     private async Task ActivateProjectAsync(SessionInfo session)
@@ -637,11 +646,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task OpenInputAsync(RecentInput input)
     {
+        string? destination = null;
+        var isProject = input.Raw is null && input.Assembler is null &&
+            Path.GetExtension(input.Path).Equals(".dcproject", StringComparison.OrdinalIgnoreCase);
+        if (!isProject && chooseProjectPath is not null)
+        {
+            destination = await chooseProjectPath(Path.ChangeExtension(Path.GetFileName(input.Path), ".dcproject"));
+            if (destination is null) return;
+        }
         SessionInfo session;
         while (true)
         {
             var result = await client.OpenOrBrowseAsync(new(input.Path, input.Raw, input.Assembler,
-                input.AssemblerLoadAddress, input.Fragments), token);
+                input.AssemblerLoadAddress, input.Fragments, destination, ReuseProject: true), token);
             if (result.Session is { } opened)
             {
                 session = opened;
@@ -656,7 +673,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await ActivateProjectAsync(session);
         Status = $"Loaded {session.Programs.Count} program(s): {Path.GetFileName(input.Path)}";
         AppendActivity(Status);
-        RememberRecent(input);
+        RememberRecent(new(session.ProjectPath ?? input.Path));
     }
 
     private void RememberRecent(RecentInput input)
@@ -854,11 +871,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 root = new ProjectNode
                 {
-                    Title = Path.GetFileName(session.InputPath), Kind = "Project",
+                    Title = Path.GetFileName(session.ProjectPath ?? session.InputPath), Kind = "Project",
                     SessionId = session.Id, IsExpanded = true
                 };
                 ProjectNodes.Add(root);
             }
+            root.Title = Path.GetFileName(session.ProjectPath ?? session.InputPath);
             foreach (var node in root.Children.Where(node => node.Kind == "Program"
                 && !session.Programs.Any(program => program.Id == node.ProgramId)).ToArray())
                 root.Children.Remove(node);
@@ -1141,7 +1159,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             throw new HostException("StaleRevision", "The project changed. Refresh before viewing its properties.");
         var text = node.Kind switch
         {
-            "Project" => $"Project\n\nInput: {details.InputPath}\nProject file: {session.ProjectPath ?? "(not saved)"}\nPrograms: {details.Programs.Count}\nMetadata files: {details.MetadataFiles.Count}\nScripts: {details.ScriptFiles.Count}\nAnalysis: {session.AnalysisStage}\nRevision: {details.Revision}",
+            "Project" => $"Project\n\nInput: {details.InputPath}\nProject file: {session.ProjectPath ?? "(not saved)"}\nOutput folder: {session.OutputDirectory}\nPrograms: {details.Programs.Count}\nMetadata files: {details.MetadataFiles.Count}\nScripts: {details.ScriptFiles.Count}\nAnalysis: {session.AnalysisStage}\nRevision: {details.Revision}",
             "Program" => FormatProgram(details.Programs.First(item => item.Id == node.ProgramId)),
             "Architecture" or "Platform" when node.Item is ProgramProperties properties =>
                 $"Program {properties.Name}\n\nArchitecture: {properties.ArchitectureDescription} ({properties.Architecture})\nPlatform: {properties.PlatformDescription} ({properties.Platform})\nOutput files: {properties.OutputFilePolicy ?? "default"}\nHeuristics: {(properties.Heuristics.Count == 0 ? "none" : string.Join(", ", properties.Heuristics))}",
@@ -1313,7 +1331,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var updated = await client.SetAnalysisOptionsAsync(
             new(session.Id, new(ExtractResources), session.Revision), token);
         ReplaceSelected(updated);
-        Status = "Analysis options saved for this shared session.";
+        Status = "Analysis options saved for this project.";
     }
 
     private Task SearchMemoryAsync()

@@ -59,13 +59,13 @@ public sealed partial class SessionManager
 
     private static string Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
-    private static void WriteAtomically(string path, byte[] bytes)
+    private static void WriteAtomically(string path, byte[] bytes, bool overwrite = true)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllBytes(temporary, bytes);
-            File.Move(temporary, path, overwrite: true);
+            File.Move(temporary, path, overwrite);
         }
         finally
         {
@@ -346,19 +346,13 @@ public sealed partial class SessionManager
         bool inPlace;
         lock (gate)
         {
-            path = AbsolutePath(request.Path ?? session.Info.ProjectPath
+            path = ProjectFilePath(request.Path ?? session.Info.ProjectPath
                 ?? throw new RequestException("NoProjectPath", "Choose a project file name with Save As."));
-            if (!string.Equals(Path.GetExtension(path), ".dcproject", StringComparison.OrdinalIgnoreCase))
-                throw new RequestException("InvalidPath", "Save projects with the .dcproject extension.");
             CheckRevision(session, request.ExpectedRevision);
             inPlace = PathComparer.Equals(path, session.Request.Path);
             if (sessions.Values.Any(item => (item != session || !inPlace) && item.InputHashes.ContainsKey(path)))
                 throw new RequestException("InputInUse", "Save to a new project file, not an input referenced by another open session.");
         }
-        var relative = Path.GetRelativePath(outputDirectory, path);
-        if (relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-            && !Path.IsPathRooted(relative))
-            throw new RequestException("InvalidPath", "Do not overwrite files in the host's session store.");
         var engine = session.Info.AnalysisStage switch
         {
             AnalysisStage.Completed => EnsureAnalyzed(session),
@@ -367,27 +361,34 @@ public sealed partial class SessionManager
             _ => EnsureEngine(session)
         };
         var services = session.Services ?? throw new InvalidOperationException("The session engine has no services.");
-        var saver = new ProjectSaver(services);
-        var serialized = saver.Serialize(ImageLocation.FromUri(path), engine.Project);
-        using var stream = new MemoryStream();
-        using (var writer = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true }))
-            saver.Save(serialized, writer);
-        var bytes = stream.ToArray();
         lock (gate)
         {
-            var previousFile = inPlace ? File.ReadAllBytes(path) : null;
+            var previousFile = File.Exists(path) ? File.ReadAllBytes(path) : null;
             var previousInfo = session.Info;
             var previousHashes = session.InputHashes;
             var previousEdits = session.ProjectEdits;
-            WriteAtomically(path, bytes);
+            var destination = session.Info with { ProjectPath = path };
+            var written = false;
             try
             {
+                ConfigureOutputs(destination, engine.Project, services);
+                var bytes = SerializeProject(session, path);
+                WriteAtomically(path, bytes);
+                written = true;
+                if (!PathComparer.Equals(path, previousInfo.ProjectPath))
+                {
+                    foreach (var (output, text) in session.Outputs.Values)
+                    {
+                        var program = FindProgram(session, engine, output.ProgramId);
+                        WriteAtomically(Path.Combine(program.SourceDirectory, Path.GetFileName(output.Name)), Encoding.UTF8.GetBytes(text));
+                    }
+                }
                 if (inPlace)
                 {
                     session.InputHashes = new(session.InputHashes, PathComparer) { [path] = Hex(bytes) };
                     session.ProjectEdits = [];
                 }
-                session.Info = session.Info with { ProjectPath = path };
+                session.Info = destination;
                 Commit(session, "ProjectSaved");
             }
             catch
@@ -395,7 +396,12 @@ public sealed partial class SessionManager
                 session.Info = previousInfo;
                 session.InputHashes = previousHashes;
                 session.ProjectEdits = previousEdits;
-                if (previousFile is not null) WriteAtomically(path, previousFile);
+                if (written)
+                {
+                    if (previousFile is not null) WriteAtomically(path, previousFile);
+                    else File.Delete(path);
+                }
+                ConfigureOutputs(previousInfo, engine.Project, services);
                 throw;
             }
             return new SavedProject(path, session.Info.Revision);

@@ -70,17 +70,19 @@ Leave `REKO_HOST_ENDPOINT` and `REKO_HOST_TOKEN` unset for automatic discovery.
 The first client starts a detached host. Subsequent clients reuse it, including
 after the first client exits. One host serves all projects in the selected store.
 
-- The **Get started** window appears before the workspace. Select a shared
-  project to join it, reopen a recent file, or open a binary, Reko project,
+- The **Get started** window appears before the workspace. Select an open
+  project, reopen a recent project, or open a binary, Reko project,
   raw image or assembler file. **Alt+S** searches both lists by name or path.
   Cancelling a file dialog returns here. **Continue without a project** opens
   an empty workspace. Closing the start window exits this GUI.
 - The project tree shows only projects you join or open in this window. Saved
   documents for the first selected project reopen after selection. Use
-  **File > Shared projects** to join another session at any time.
-- Opening a file creates a session. Joining uses the existing ID and edits.
-  A GUI's selection, layout and navigation are local. Changes to a shared
-  session are visible to every client.
+  **File > Open projects** to join another session at any time.
+- When you open a binary, raw image, archive member or assembler file, choose
+  where to save its new `.dcproject`. Cancelling leaves the input unopened.
+  Opening an existing project skips that dialog. Selecting a project already
+  open on this host keeps its session ID and edits. The project tree uses the
+  project filename as its root. Navigation and layout stay local to each GUI.
 - **File > Exit** disconnects just this GUI. **File > Close project** closes
   the session for everyone and removes its cached state. Save a project before
   closing it to retain its edits. See [shutdown](#persistence-and-lifecycle)
@@ -113,6 +115,7 @@ Do not delete lock files while a host is running.
 | `REKO_ENGINE_DIRECTORY` | Complete command-line runtime for a new host. Defaults to the repository's x64 Release runtime. |
 | `REKO_HOST_PATH` | Absolute path to `Reko.Modern.Host.dll` for another build layout. Defaults to the colocated host or sibling Host build of the same configuration. |
 | `REKO_MODERN_HOME` | Private directory for the registry and default sessions. Set consistently across clients. |
+| `REKO_PROJECTS_DIRECTORY` | Default parent for automatic project creation when no path is supplied. Defaults to `Reko Projects` in your home directory. Set this on the host. |
 | `REKO_SESSION_DIRECTORY` | Select an existing or isolated store. All clients using this store must use the same path and registry. |
 
 Use the same settings for shutdown. Existing hosts retain their loaded
@@ -201,8 +204,10 @@ their configured endpoint and token.
   source in a `.dcproject` file, along with its architecture, load address and
   program edits. Reopening the project assembles the current source, so keep
   the source file with the project and the assembler plugin installed.
-- **File > Save** (Ctrl+S) writes the session's project file, opening Save As the
-  first time; **Save As** (Ctrl+Shift+S) chooses a new file. A session opened from
+- **File > Save** (Ctrl+S) writes edits to the project file. **Save As**
+  (Ctrl+Shift+S) chooses a new file and redirects subsequent output there.
+  **File > Open output folder** opens the current project's generated files.
+  A session opened from
   a project may overwrite that file, which also folds pending input edits into
   it. Inputs of other open sessions and the host session store are never
   overwritten. Renamed procedures, signatures, register values and program
@@ -232,8 +237,8 @@ their configured endpoint and token.
   context menu leave the project unchanged. **Mark type** in memory and search
   results previews a Hungarian type before applying the shared edit.
 - **File > Open** shows a tree for archives recognized by the engine. Choose
-  a file to open it or browse a nested archive. Recent files and saved projects
-  retain the member path. The browser supports up to 16 nested archives and
+  a file to open it or browse a nested archive. The project retains
+  the member path. The browser supports up to 16 nested archives and
   50,000 entries across 24 folder levels per listing.
 - **Tools > Options** customizes fonts and colors for the browser, lists, memory,
   disassembly and code. **Tools > Key bindings** filters commands by window and
@@ -244,8 +249,8 @@ their configured endpoint and token.
   results**), Show call hierarchy, Rename, Edit signature and Register values.
   Assumed register values are shared and saved in projects, but take effect only
   when the project is analyzed again; restarting analysis is not yet available.
-- Drop local files onto the window or use **File > Recent files** to reopen
-  recent inputs, including raw-image and assembler settings. The GUI saves its
+- Drop local files onto the window or use **File > Recent projects** to reopen
+  recent projects, including raw-image and assembler settings. The GUI saves its
   theme, window size and complete dock layout locally: pane sizes, tool
   placement, pinned tools, floating windows, MDI or tabbed document mode and
   open documents. Restored documents reload from the host; documents of closed
@@ -394,6 +399,13 @@ choices in the conversation, never through the transport.
 2. Call `reko_select_session` with the chosen `sessionId`, or open a new
    project with `reko_open_binary`, `reko_open_or_browse`, `reko_open_raw`
    or `reko_open_assembler`. A successful open selects its session.
+   Supply `projectPath` with the user's preferred absolute path for a new
+   `.dcproject`. Existing files are protected against replacement at creation.
+   Omit it when opening an existing project. For a new input with no path
+   specified, the host creates a uniquely named folder and project under
+   `REKO_PROJECTS_DIRECTORY`. Browsing an archive creates no project until
+   an input is selected. The returned session and `reko_project_details`
+   include `projectPath` and `outputDirectory`.
 3. Pass the returned ID explicitly to session tools and use the current
    revision for edits. Each adapter tracks its own selection. Restarting it
    clears its selection and leaves the shared sessions intact.
@@ -547,8 +559,35 @@ request/replay transport, not a lossy PUB/SUB notification channel.
 Sessions, job outcomes, stable IDs, revisions, names, diagnostics and generated
 results are saved automatically to atomically replaced per-session JSON
 manifests in the host's local application-data `Reko/Modern/sessions` directory.
-Use `--output-directory` to select another store. Generated files and Debug
-test-generation output are isolated there, in per-session/per-program folders.
+Use `--output-directory` to select another recovery store.
+
+### Project files and generated output
+
+Saving a new project as `Games/Intro.dcproject` gives it the following layout.
+
+```text
+Games/
+  Intro.dcproject
+  Intro.reko/
+    01-INTRO.EXE/
+      INTRO.h
+      INTRO_0B38.c
+      INTRO_0B38.asm
+      resources/
+    debug/
+```
+
+Each program gets a numbered directory to keep matching filenames separate.
+The project records relative paths where possible. Closing a project preserves
+its file and generated products. Save As copies cached text products to the
+new location. Existing resources and debug files stay in the original folder.
+
+When opening a legacy session without a project, choose a project file in the
+GUI or use `reko_save_project` with a path and current revision before selecting
+it through MCP. For older saved projects with a private output directory, the
+host restores cached text products if the new output folder is absent. Save
+the project once to update the output paths in its XML. Regenerate resources
+and debug files with a new analysis.
 
 Input binaries are **referenced, not copied**. Their SHA-256 fingerprints,
 including explicit project metadata and script inputs, are checked when a
@@ -566,7 +605,7 @@ or unsupported manifests fail startup rather than silently dropping sessions.
 Older Phase 1 output directories without manifests are left alone.
 
 The shared host stays alive when the last GUI or MCP adapter exits.
-To stop it, use **File > Stop shared host and exit**, the VS Code task
+To stop it, use **File > Stop Reko host and exit**, the VS Code task
 **stop Modern shared host**, or the following command.
 
 ```sh

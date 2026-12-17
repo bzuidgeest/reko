@@ -31,7 +31,9 @@ public sealed partial class SessionManager
             var configuration = RekoConfigurationService.Load(services, Path.Combine(runtime.DirectoryPath, "reko.config"));
             services.AddService<IConfigurationService>(configuration);
             services.AddService<ITypeLibraryLoaderService>(new TypeLibraryLoaderServiceImpl(services));
-            services.AddService<IDecompiledFileService>(new DecompiledFileService(services, fileSystem, listener));
+            var products = new ProductFiles();
+            services.AddService<ProductFiles>(products);
+            services.AddService<IDecompiledFileService>(new DecompiledFileService(services, products, listener));
             services.AddService<ITestGenerationService>(new TestGenerationService(services)
             {
                 OutputDirectory = debugDirectory ?? outputDirectory
@@ -65,7 +67,7 @@ public sealed partial class SessionManager
             engine.Project.MetadataFiles.Select(file => file.Location?.FilesystemPath)
                 .OfType<string>().ToArray(),
             engine.Project.ScriptFiles.Select(file => file.Location.FilesystemPath).ToArray(),
-            session.Info.Revision);
+            session.Info.Revision, session.Info.ProjectPath, session.Info.OutputDirectory);
     });
 
     private Decompiler EnsureEngine(Session session, IReadOnlyDictionary<string, byte[]>? overrides = null)
@@ -159,7 +161,8 @@ public sealed partial class SessionManager
                 services.Dispose();
                 return null;
             }
-            Directory.CreateDirectory(debugDirectory);
+            if (isProjectFile && session.Request.ProjectPath is not null)
+                throw new RequestException("InvalidRequest", "Open an existing project without a new project path.");
             var project = input switch
             {
                 Reko.Core.Program program => Project.FromSingleProgram(program),
@@ -211,12 +214,6 @@ public sealed partial class SessionManager
                     ApplyProgramProperties(services, loader, project, program, properties);
                 var path = program.Location.FilesystemPath;
                 hashes[path] = Hash(path);
-                var directory = Path.Combine(outputDirectory, session.Info.Id.ToString("N"), programs[index].Id.ToString("N"));
-                Directory.CreateDirectory(directory);
-                program.SourceDirectory = directory;
-                program.IncludeDirectory = directory;
-                program.DisassemblyDirectory = directory;
-                program.ResourcesDirectory = Path.Combine(directory, "resources");
                 program.User.ExtractResources = session.AnalysisOptions.ExtractResources;
             }
             ReplayEdits(session, id => project.Programs[Array.FindIndex(programs, program => program.Id == id)], null, AnalysisStage.Initial);
@@ -242,6 +239,7 @@ public sealed partial class SessionManager
                     IsAssembled = project.Programs.Any(program => program.AssemblerArchitecture is not null),
                     ProjectPath = session.Info.ProjectPath ?? (isProjectFile ? session.Request.Path : null)
                 };
+                ConfigureOutputs(session.Info, project, services);
                 session.InputHashes = hashes;
                 session.Services = services;
                 session.Engine = engine;
@@ -423,9 +421,10 @@ public sealed partial class SessionManager
         var previousOutputs = session.Outputs.Values.ToDictionary(output => (output.Info.ProgramId, output.Info.Name));
         var outputs = new Dictionary<Guid, (OutputInfo, string)>();
         long totalBytes = 0;
+        var written = session.Services!.RequireService<ProductFiles>().Written;
         foreach (var (program, index) in engine.Project.Programs.Select((program, index) => (program, index)))
         {
-            foreach (var file in Directory.EnumerateFiles(program.SourceDirectory).Order())
+            foreach (var file in written.Where(f => PathComparer.Equals(Path.GetDirectoryName(f), program.SourceDirectory)).Order())
             {
                 if (Path.GetExtension(file) is not (".c" or ".h" or ".asm" or ".dis"))
                     continue;

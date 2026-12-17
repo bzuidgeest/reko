@@ -40,7 +40,7 @@ public partial class App : Application
             // Only a successful handoff replaces the start window as the main window.
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             var preferences = new WorkspacePreferences(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Reko", "Modern", "workspace.json"));
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create), "Reko", "Modern", "workspace.json"));
             var window = new MainWindow(preferences);
             var start = SharedHost.Explicit ? null : new StartWindow();
             Window first = (Window?) start ?? window;
@@ -58,7 +58,7 @@ public partial class App : Application
                     model = new MainViewModel(client,
                         () => dialogs.ChooseOpenFileAsync("Open a binary or Reko project"),
                         catalog => new RawImageDialog(catalog).ShowDialog<RawImageOptions?>(desktop.MainWindow!),
-                        window.ChooseProjectPathAsync, preferences, dialogs);
+                        name => dialogs.ChooseSaveFileAsync("Save Reko project", "dcproject", name), preferences, dialogs);
                     window.DataContext = model;
                     await model.ConnectAsync();
                     if (lifetime.IsCancellationRequested) return;

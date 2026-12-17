@@ -41,7 +41,10 @@ public sealed class HostClient
     public Task<HostInfo> GetHostInfoAsync(CancellationToken token = default) =>
         CallAsync<HostInfo>("host.info", new { }, token);
     public Task<OpenResult> OpenOrBrowseAsync(OpenBinaryRequest request, CancellationToken token = default) =>
-        CallAsync<OpenResult>("sessions.open-or-browse", request, token);
+        CallAsync<OpenResult>(request.ProjectPath is null ? "sessions.open-or-browse" : "sessions.create-or-browse", request, token);
+
+    public Task<SessionInfo> OpenAsync(OpenBinaryRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>(request.ProjectPath is null ? "sessions.open" : "sessions.create", request, token);
 
     public Task<SymbolCatalog> GetSymbolSourcesAsync(CancellationToken token = default) =>
         CallAsync<SymbolCatalog>("host.symbol-sources", new { }, token);
@@ -61,8 +64,8 @@ public sealed class HostClient
         CallAsync<StateSnapshot>("state.snapshot", new { }, token);
     public Task<ChangeBatch> GetChangesAsync(ChangeRequest request, CancellationToken token = default) =>
         CallAsync<ChangeBatch>("state.changes", request, token);
-    public Task<SessionInfo> OpenRawAsync(string path, RawImageOptions options, CancellationToken token = default) =>
-        CallAsync<SessionInfo>("sessions.open", new OpenBinaryRequest(path, options), token);
+    public Task<SessionInfo> OpenRawAsync(string path, RawImageOptions options, CancellationToken token = default, string? projectPath = null) =>
+        OpenAsync(new(path, options, ProjectPath: projectPath), token);
     public Task<SessionInfo> RenameProcedureAsync(RenameProcedureRequest request, CancellationToken token = default) =>
         CallAsync<SessionInfo>("procedures.rename", request, token);
     public Task<SessionInfo> EditProcedureSignatureAsync(EditProcedureSignatureRequest request, CancellationToken token = default) =>
@@ -74,9 +77,8 @@ public sealed class HostClient
     public Task<SessionInfo> CloseSessionAsync(CloseSessionRequest request, CancellationToken token = default) =>
         CallAsync<SessionInfo>("sessions.close", request, token);
     public Task<SessionInfo> OpenAssemblerAsync(string path, string architecture, string? loadAddress = null,
-        CancellationToken token = default) =>
-        CallAsync<SessionInfo>("sessions.open", new OpenBinaryRequest(path, AssemblerArchitecture: architecture,
-            AssemblerLoadAddress: loadAddress), token);
+        CancellationToken token = default, string? projectPath = null) =>
+        OpenAsync(new(path, AssemblerArchitecture: architecture, AssemblerLoadAddress: loadAddress, ProjectPath: projectPath), token);
     public Task<AssemblerCatalog> GetAssemblersAsync(CancellationToken token = default) =>
         CallAsync<AssemblerCatalog>("host.assemblers", new { }, token);
     public Task<SessionInfo> CreateScriptAsync(NewScriptRequest request, CancellationToken token = default) =>
@@ -167,8 +169,8 @@ public sealed class HostClient
         CallAsync<ImportPage>("imports.list", request, token);
     public Task<SessionInfo[]> ListSessionsAsync(CancellationToken token = default) =>
         CallAsync<SessionInfo[]>("sessions.list", new { }, token);
-    public Task<SessionInfo> OpenBinaryAsync(string path, CancellationToken token = default) =>
-        CallAsync<SessionInfo>("sessions.open", new OpenBinaryRequest(path), token);
+    public Task<SessionInfo> OpenBinaryAsync(string path, CancellationToken token = default, string? projectPath = null) =>
+        OpenAsync(new(path, ProjectPath: projectPath), token);
     public Task<SessionInfo> GetSessionAsync(Guid sessionId, CancellationToken token = default) =>
         CallAsync<SessionInfo>("sessions.get", new SessionRequest(sessionId), token);
     public Task<ProjectDetails> GetProjectDetailsAsync(Guid sessionId, CancellationToken token = default) =>
@@ -299,7 +301,7 @@ public sealed class HostClient
             if (registry is not null)
             {
                 target = await registry.ResolveAsync(registration, token)
-                    ?? throw new HostException("HostUnavailable", "Waiting for a verified shared host for this session store.");
+                    ?? throw new HostException("HostUnavailable", "Waiting for the Reko host to reconnect.");
                 registration = target;
             }
             token.ThrowIfCancellationRequested();
@@ -320,7 +322,7 @@ public sealed class HostClient
                 if (registry is not null && clock.Elapsed >= nextCheck)
                 {
                     if (registry.ReadRegistration() != target)
-                        throw new HostException("HostUnavailable", "Shared host changed during the request. It may have been accepted and was not retried.");
+                        throw new HostException("HostUnavailable", "The Reko host changed during the request. It may have been accepted and was not retried.");
                     nextCheck = clock.Elapsed + TimeSpan.FromMilliseconds(500);
                 }
                 if (!socket.TryReceiveFrameString(TimeSpan.FromMilliseconds(100), out var frame))

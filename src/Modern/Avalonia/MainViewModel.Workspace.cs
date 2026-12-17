@@ -90,7 +90,8 @@ public sealed partial class MainViewModel
         string? path = null;
         if (forceChoose || session.ProjectPath is null)
         {
-            path = await (chooseProjectPath ?? throw new InvalidOperationException("No project save dialog is configured."))();
+            path = await (chooseProjectPath ?? throw new InvalidOperationException("No project save dialog is configured."))(
+                Path.ChangeExtension(Path.GetFileName(session.ProjectPath ?? session.InputPath), ".dcproject"));
             if (path is null) return false;
         }
         session = await client.GetSessionAsync(session.Id, token);

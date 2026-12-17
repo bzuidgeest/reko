@@ -10,10 +10,10 @@ public sealed partial class DecompilerTools
     public Task<HostInfo> HostInfo(CancellationToken cancellationToken) =>
         client.GetHostInfoAsync(cancellationToken);
 
-    [McpServerTool(Name = "reko_open_or_browse"), Description("Open an absolute host path. An archive returns entries without creating a session. Choose a file by appending its fragment verbatim to fragments and repeat with the same path for nested archives. A binary or project opens a shared session.")]
-    public async Task<OpenResult> OpenOrBrowse(string path, string[]? fragments = null, CancellationToken cancellationToken = default)
+    [McpServerTool(Name = "reko_open_or_browse"), Description("Open an absolute host path. An archive returns entries without creating a session. Choose a file by appending its fragment verbatim to fragments and repeat with the same path for nested archives. Supply an unused absolute .dcproject projectPath for the selected binary or accept the host default.")]
+    public async Task<OpenResult> OpenOrBrowse(string path, string[]? fragments = null, CancellationToken cancellationToken = default, string? projectPath = null)
     {
-        var result = await client.OpenOrBrowseAsync(new(path, Fragments: fragments), cancellationToken);
+        var result = await client.OpenOrBrowseAsync(new(path, Fragments: fragments, ProjectPath: projectPath, ReuseProject: true), cancellationToken);
         if (result.Session is { } session) projects.Remember(session);
         return result;
     }
@@ -22,10 +22,10 @@ public sealed partial class DecompilerTools
     public Task<AssemblerCatalog> ListAssemblers(CancellationToken cancellationToken) =>
         client.GetAssemblersAsync(cancellationToken);
 
-    [McpServerTool(Name = "reko_open_assembler"), Description("Assemble a source file at an absolute host path into a shared session. Optionally specify an architecture-specific load address.")]
+    [McpServerTool(Name = "reko_open_assembler"), Description("Assemble a source file at an absolute host path into a new project. Supply an unused absolute .dcproject projectPath or accept the host default. Optionally specify an architecture-specific load address.")]
     public async Task<SessionInfo> OpenAssembler(string path, string architecture, string? loadAddress = null,
-        CancellationToken cancellationToken = default) =>
-        projects.Remember(await client.OpenAssemblerAsync(path, architecture, loadAddress, cancellationToken));
+        CancellationToken cancellationToken = default, string? projectPath = null) =>
+        projects.Remember(await client.OpenAssemblerAsync(path, architecture, loadAddress, cancellationToken, projectPath));
 
     [McpServerTool(Name = "reko_check_type"), Description("Validate and preview a Hungarian type such as i32, pch or ab without editing. Apply with reko_mark_type or reko_mark_types.")]
     public Task<DeclarationCheck> CheckType(string type, CancellationToken cancellationToken) =>

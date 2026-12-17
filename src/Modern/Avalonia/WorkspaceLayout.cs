@@ -369,7 +369,7 @@ public sealed class ImportsDocument : SourceDocument
 public sealed class ProjectNode : CommunityToolkit.Mvvm.ComponentModel.ObservableObject
 {
     private bool isExpanded;
-    public required string Title { get; init; }
+    public required string Title { get; set => SetProperty(ref field, value); }
     public required string Kind { get; init; }
     public string? ToolTip { get; init; }
     public Guid SessionId { get; init; }
@@ -441,7 +441,7 @@ public sealed class WorkspaceLayout(MainViewModel workspace) : Factory
             Id = "Welcome",
             Title = "Start",
             CanClose = false,
-            Text = "Reko Decompiler\n\nCtrl+O   Open a binary or Reko project\nF5       Decompile the selected project\nCtrl+M   Open the integrated memory workspace\nCtrl+F   Find bytes or text\n\nProject: expand programs to browse segments, resources, imports and output.\nProcedures: select a procedure to open source or inspect its address.\nMemory View: image map, selectable hex/text, linked disassembly and visualizers.\n\nAnalysis runs in the shared host. Navigation and window layout stay in this UI."
+            Text = "Reko Decompiler\n\nCtrl+O   Open a binary or Reko project\nF5       Decompile the selected project\nCtrl+M   Open the integrated memory workspace\nCtrl+F   Find bytes or text\n\nProject: expand programs to browse segments, resources, imports and output.\nProcedures: select a procedure to open source or inspect its address.\nMemory View: image map, selectable hex/text, linked disassembly and visualizers.\n\nAnalysis runs in the Reko host. Navigation and window layout stay in this UI."
         };
     }
 
