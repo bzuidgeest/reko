@@ -1,0 +1,104 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Reko.Modern.Avalonia.StartWindow"
+        Title="Reko Decompiler" Width="1000" Height="640" MinWidth="700" MinHeight="440"
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource StartSurface}">
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="StartSurface">#2B2B2B</SolidColorBrush>
+          <SolidColorBrush x:Key="StartFooter">#262626</SolidColorBrush>
+          <SolidColorBrush x:Key="StartField">#383838</SolidColorBrush>
+          <SolidColorBrush x:Key="StartLine">#454545</SolidColorBrush>
+          <SolidColorBrush x:Key="StartHint">#D0D0D0</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="StartSurface">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="StartFooter">#F5F5F5</SolidColorBrush>
+          <SolidColorBrush x:Key="StartField">#F5F5F5</SolidColorBrush>
+          <SolidColorBrush x:Key="StartLine">#D5D5D5</SolidColorBrush>
+          <SolidColorBrush x:Key="StartHint">#545454</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+  <Window.Styles>
+    <Style Selector="Button.link">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="10,8"/>
+      <Setter Property="FontSize" Value="14"/>
+    </Style>
+    <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource StartField}"/>
+    </Style>
+    <Style Selector="PathIcon">
+      <Setter Property="Width" Value="18"/>
+      <Setter Property="Height" Value="18"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <TextBlock Text="Reko Decompiler" FontSize="25" FontWeight="SemiBold" Margin="20,20,20,18"/>
+    <TextBlock Grid.Row="1" Text="Get started" FontSize="17" FontWeight="SemiBold" Margin="20,0,20,16"/>
+    <Grid Grid.Row="2" ColumnDefinitions="*,230" ColumnSpacing="20" Margin="20,0,20,20"
+          x:Name="Choices" IsEnabled="False">
+      <Grid RowDefinitions="Auto,*" RowSpacing="10">
+        <TextBox x:Name="Search" PlaceholderForeground="{DynamicResource StartHint}" PlaceholderText="Search projects and files (Alt+S)" FontSize="14"
+                 Background="{DynamicResource StartField}" CornerRadius="5" Padding="9,7"
+                 AutomationProperties.Name="Search projects and files">
+          <TextBox.InnerRightContent>
+            <PathIcon Margin="10,0" Width="15" Height="15" Opacity="0.8"
+                      Data="M7 0 A7 7 0 1 0 11.2 12.6 L16.5 18 18 16.5 12.6 11.2 A7 7 0 0 0 7 0 M7 1.8 A5.2 5.2 0 1 1 7 12.2 A5.2 5.2 0 1 1 7 1.8"/>
+          </TextBox.InnerRightContent>
+        </TextBox>
+        <Border Grid.Row="1" BorderBrush="{DynamicResource StartLine}" BorderThickness="1" Padding="5">
+          <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <Button Classes="link" Click="ToggleShared" x:Name="SharedHeader" FontWeight="SemiBold"/>
+              <StackPanel x:Name="Shared" Margin="20,0,0,6"/>
+              <Button Classes="link" Click="ToggleRecent" x:Name="RecentHeader" FontWeight="SemiBold"/>
+              <StackPanel x:Name="Recent" Margin="20,0,0,6"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+      <StackPanel Grid.Column="1">
+        <Button Classes="link" Click="OpenBinary">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <PathIcon Foreground="{DynamicResource RunInk}" Data="M0 0H11L16 5V10H14V6H10V2H2V16H8V18H0Z M13 10H15V13H18V15H15V18H13V15H10V13H13Z"/>
+            <TextBlock Text="Open a binary"/>
+          </StackPanel>
+        </Button>
+        <Button Classes="link" Click="OpenProject">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <PathIcon Foreground="{DynamicResource FolderInk}" Data="M0 2H7L9 4H17V7H15V6H8L6 4H2V13L5 8H20L16 17H0Z"/>
+            <TextBlock Text="Open a Reko project"/>
+          </StackPanel>
+        </Button>
+        <Button Classes="link" Click="OpenRaw">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <PathIcon Foreground="{DynamicResource StepInk}" Data="M0 1H18V17H0Z M2 3V15H16V3Z M4 5H8V7H4Z M10 5H14V7H10Z M4 9H8V11H4Z M10 9H14V11H10Z"/>
+            <TextBlock Text="Open a raw image"/>
+          </StackPanel>
+        </Button>
+        <Button Classes="link" Click="OpenAssembler">
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <PathIcon Foreground="{DynamicResource FileInk}" Data="M6 3L0 9L6 15L7.5 13.5L3 9L7.5 4.5Z M12 3L18 9L12 15L10.5 13.5L15 9L10.5 4.5Z"/>
+            <TextBlock Text="Open an assembler file"/>
+          </StackPanel>
+        </Button>
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="3" Background="{DynamicResource StartFooter}" Padding="20,16">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <TextBlock x:Name="Message" x:FieldModifier="internal" VerticalAlignment="Center"
+                   TextWrapping="Wrap" Text="Connecting to Reko…"/>
+        <Button Grid.Column="1" x:Name="ContinueButton" Content="Continue without a project" Click="Continue"
+                BorderBrush="{DynamicResource StartLine}" FontSize="14" Padding="12,7" Background="{DynamicResource StartField}" IsEnabled="False"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Reko.Modern.Client;
 using Reko.Modern.Protocol;
@@ -17,10 +18,20 @@ public sealed class SharedProjects(HostClient client)
      Description("Discover the connected Reko host and shared projects. Present existing projects or offer to open a new file in conversation. Never ask on stdin.")]
     public async Task<ProjectChoices> Discover(CancellationToken cancellationToken)
     {
-        var host = await client.GetHostInfoAsync(cancellationToken);
-        var projects = await client.ListSessionsAsync(cancellationToken);
-        var current = Volatile.Read(ref selected);
-        return new(host, projects.FirstOrDefault(p => p.Id == current?.Id)?.Id, projects);
+        try
+        {
+            var host = await client.GetHostInfoAsync(cancellationToken);
+            var state = await client.GetStateAsync(cancellationToken);
+            if (host.InstanceId != state.InstanceId)
+                throw new McpException("The host changed during discovery. Request the project list again.");
+            var projects = state.Sessions.Select(s => s.Session).ToArray();
+            var current = Volatile.Read(ref selected);
+            return new(host, projects.FirstOrDefault(p => p.Id == current?.Id)?.Id, projects);
+        }
+        catch (HostException ex) when (ex.Code is "HostUnavailable" or "HostStopping")
+        {
+            throw new McpException("The shared host is unavailable. Start the GUI or shared host and request the project list again.", ex);
+        }
     }
 
     [McpServerTool(Name = "reko_select_session"),

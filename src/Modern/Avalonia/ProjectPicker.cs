@@ -16,8 +16,8 @@ internal sealed class ProjectPicker : DialogBase
         MinHeight = 250;
         var projects = new ListBox
         {
-            ItemsSource = workspace.Sessions,
-            SelectedItem = workspace.SelectedSession,
+            ItemsSource = workspace.AvailableProjects,
+            SelectedItem = workspace.AvailableProjects.FirstOrDefault(p => p.Id == workspace.SelectedSession?.Id),
             ItemTemplate = new FuncDataTemplate<SessionInfo>((session, _) =>
             {
                 var path = session.ProjectPath ?? session.InputPath;
@@ -34,8 +34,8 @@ internal sealed class ProjectPicker : DialogBase
             })
         };
         AutomationPropertiesHelper.SetName(projects, "Shared projects");
-        var join = new Button { Content = "Join project", IsEnabled = projects.SelectedItem is SessionInfo, IsDefault = workspace.Sessions.Count > 0 };
-        var open = new Button { Content = "Open new project…", IsDefault = workspace.Sessions.Count == 0 };
+        var join = new Button { Content = "Join project", IsEnabled = projects.SelectedItem is SessionInfo, IsDefault = workspace.AvailableProjects.Count > 0 };
+        var open = new Button { Content = "Open new project…", IsDefault = workspace.AvailableProjects.Count == 0 };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         void Join()
         {

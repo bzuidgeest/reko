@@ -46,6 +46,7 @@ public interface IWorkspaceDialogs
 
 public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
 {
+    internal void SetOwner(Window window) => owner = window;
     public Task<string?> SelectArchiveMemberAsync(string title, ArchiveItem[] entries) =>
         new ArchiveDialog(title, entries).ShowDialog<string?>(owner);
 

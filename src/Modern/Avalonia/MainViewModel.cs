@@ -139,7 +139,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private IAsyncRelayCommand Command(Func<Task> operation, Func<bool> enabled) =>
         new AsyncRelayCommand(() => ExecuteAsync(operation, busy: true), () => IsConnected && !IsBusy && enabled());
 
+    // Shared host discovery populates the picker. Only a local join or open adds a project to this window.
+    private readonly ObservableCollection<SessionInfo> availableProjects = [];
+    internal ObservableCollection<SessionInfo> AvailableProjects => IsSharedHost ? availableProjects : Sessions;
     public ObservableCollection<SessionInfo> Sessions { get; } = [];
+    private Guid? snapshotInstance;
     public ObservableCollection<RecentInput> RecentInputs { get; } = [];
     public ObservableCollection<ProcedureInfo> Procedures { get; } = [];
     public ObservableCollection<OutputInfo> Outputs { get; } = [];
@@ -454,8 +458,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var state = await client.GetStateAsync(token);
         IsConnected = true;
         await ApplyStateAsync(state);
-        Status = "Connected. Sessions and edits are shared with other clients.";
-        await RestoreSavedLayoutAsync();
+        Status = IsSharedHost ? "Connected. Join a shared project or open a file."
+            : "Connected. Sessions and edits are shared with other clients.";
+        if (!IsSharedHost) await RestoreSavedLayoutAsync();
         watching ??= WatchAsync();
     });
 
@@ -490,11 +495,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ApplyStateAsync(StateSnapshot state)
     {
+        var hostChanged = snapshotInstance.HasValue && snapshotInstance != state.InstanceId;
+        snapshotInstance = state.InstanceId;
         var previous = SelectedSession;
         var selectedId = previous?.Id;
         runningSessions = state.Sessions.Where(s => s.Job?.State is JobState.Queued or JobState.Running)
             .Select(s => s.Session.Id).ToHashSet();
         var items = state.Sessions.Select(snapshot => snapshot.Session).ToArray();
+        if (IsSharedHost)
+        {
+            for (int i = availableProjects.Count - 1; i >= 0; --i)
+                if (!items.Any(item => item.Id == availableProjects[i].Id))
+                    availableProjects.RemoveAt(i);
+            foreach (var item in items)
+                UpdateSession(availableProjects, item, hostChanged);
+            var opened = Sessions.Select(s => s.Id).ToHashSet();
+            items = items.Where(s => opened.Contains(s.Id)).ToArray();
+        }
         foreach (var old in Sessions)
         {
             var updated = items.FirstOrDefault(item => item.Id == old.Id);
@@ -510,15 +527,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Sessions.RemoveAt(i);
             }
         foreach (var item in items)
-        {
-            var index = Sessions.ToList().FindIndex(existing => existing.Id == item.Id);
-            if (index < 0) Sessions.Add(item);
-            else if (Sessions[index].Revision != item.Revision) Sessions[index] = item;
-        }
+            UpdateSession(Sessions, item, hostChanged);
         SynchronizeProjectTree();
         var selection = Sessions.FirstOrDefault(item => item.Id == selectedId) ?? Sessions.FirstOrDefault();
         var refreshResults = selection is not null
-            && (previous?.Id != selection.Id || previous.Revision != selection.Revision);
+            && (hostChanged || previous?.Id != selection.Id || previous.Revision != selection.Revision);
         if (previous?.Id != selection?.Id)
         {
             procedureFilterDelay?.Cancel();
@@ -528,6 +541,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             FilteredProcedures.Clear();
             ProcedureSummary = "No procedures loaded.";
             procedureOffset = null;
+        }
+        if (selection is null && previous is not null)
+        {
+            SelectedProjectNode = null;
+            SelectedSession = null;
         }
         selectedSession = selection;
         OnPropertyChanged(nameof(SelectedSession));
@@ -552,6 +570,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private static void UpdateSession(ObservableCollection<SessionInfo> list, SessionInfo item, bool force = false)
+    {
+        for (int i = 0; i < list.Count; ++i)
+        {
+            if (list[i].Id != item.Id) continue;
+            if (force || list[i].Revision != item.Revision) list[i] = item;
+            return;
+        }
+        list.Add(item);
+    }
+
     public bool IsSharedHost => client.SharedInstanceId.HasValue;
 
     internal async Task<bool> ConfirmShutdownAsync()
@@ -567,14 +596,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     internal Task JoinProjectAsync(Guid id) => ExecuteAsync(async () =>
     {
         await ApplyStateAsync(await client.GetStateAsync(token));
-        var session = Sessions.FirstOrDefault(s => s.Id == id)
+        var session = AvailableProjects.FirstOrDefault(s => s.Id == id)
             ?? throw new InvalidOperationException("The selected project was closed by another client.");
-        SelectedSession = session;
-        SelectedProjectNode = ProjectNodes.First(node => node.SessionId == id);
-        SelectedProjectNode.IsExpanded = true;
-        await LoadResultsAsync(session);
+        await ActivateProjectAsync(session);
         Status = $"Joined {session.ProjectPath ?? session.InputPath}";
     }, busy: true);
+
+    private async Task ActivateProjectAsync(SessionInfo session)
+    {
+        UpdateSession(Sessions, session);
+        SynchronizeProjectTree();
+        SelectedSession = session;
+        if (IsSharedHost)
+        {
+            SelectedProjectNode = ProjectNodes.First(node => node.SessionId == session.Id);
+            SelectedProjectNode.IsExpanded = true;
+        }
+        await LoadResultsAsync(session);
+        if (IsSharedHost) await RestoreSavedLayoutAsync();
+    }
 
     private async Task OpenAsync()
     {
@@ -612,10 +652,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (fragment is null) return;
             input = input with { Fragments = [.. input.Fragments ?? [], fragment] };
         }
-        Sessions.Add(session);
-        SynchronizeProjectTree();
-        SelectedSession = session;
-        await LoadResultsAsync(session);
+        if (IsSharedHost) UpdateSession(availableProjects, session);
+        await ActivateProjectAsync(session);
         Status = $"Loaded {session.Programs.Count} program(s): {Path.GetFileName(input.Path)}";
         AppendActivity(Status);
         RememberRecent(input);
@@ -1556,6 +1594,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void ReportWorkspaceError(Exception exception) => Report(exception);
     public void SaveWorkspacePreferences()
     {
+        // Closing the startup picker must not overwrite previously saved documents.
+        if (IsSharedHost && !layoutRestored && Sessions.Count == 0) return;
         if (preferences is not null) preferences.UpdateLayout(factory.CaptureLayout(Layout));
     }
 

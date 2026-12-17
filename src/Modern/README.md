@@ -70,10 +70,14 @@ Leave `REKO_HOST_ENDPOINT` and `REKO_HOST_TOKEN` unset for automatic discovery.
 The first client starts a detached host. Subsequent clients reuse it, including
 after the first client exits. One host serves all projects in the selected store.
 
-- **Shared projects** opens on startup. Choose a project and **Join project**
-  to work on its existing session, or **Open new project** to select a binary or
-  project file. Cancel leaves the workspace open. Return via **File > Shared
-  projects** at any time. The project tree also lists all shared sessions.
+- The **Get started** window appears before the workspace. Select a shared
+  project to join it, reopen a recent file, or open a binary, Reko project,
+  raw image or assembler file. **Alt+S** searches both lists by name or path.
+  Cancelling a file dialog returns here. **Continue without a project** opens
+  an empty workspace. Closing the start window exits this GUI.
+- The project tree shows only projects you join or open in this window. Saved
+  documents for the first selected project reopen after selection. Use
+  **File > Shared projects** to join another session at any time.
 - Opening a file creates a session. Joining uses the existing ID and edits.
   A GUI's selection, layout and navigation are local. Changes to a shared
   session are visible to every client.
@@ -124,9 +128,11 @@ on the left; document tabs in the center; and Diagnostics, Find results, Call
 graph, and Console below. C source is selected after analysis. Floating panes and read-only
 source, header, disassembly, memory, and resource documents are supported.
 
-Sessions and edits from other clients appear automatically through recoverable
-change polling. The UI reconnects and resynchronizes when the same endpoint and credentials return. After a shared host is stopped, relaunch the clients to discover its replacement.
-**Refresh** also fetches a fresh snapshot.
+The picker tracks available sessions. Edits to joined projects appear
+automatically through change polling. **Refresh** also fetches a fresh snapshot.
+When a shared host stops, the GUI waits for its replacement and resynchronizes
+the projects still present in the store. Explicit connections continue using
+their configured endpoint and token.
 
 - **Actions** follows the Windows Forms phases. **Next phase** (F10) scans,
   then analyzes data flow, then reconstructs types and structures the code;
@@ -574,6 +580,27 @@ It never starts a host. For a custom store you can also pass
 Shutdown affects **all clients**. It interrupts jobs, preserves session
 manifests and removes the registration. Starting a client again restores
 persisted projects with the same IDs and a fresh host identity and token.
+
+### Reload engine changes with clients open
+
+1. Save any local drafts and let active jobs finish. Run **stop Modern shared
+   host** in VS Code. Existing GUI windows wait for a host. Existing MCP
+   adapters report that the host is unavailable. Neither starts a replacement
+   while waiting.
+2. Launch **Modern GUI (join or start shared host)** to build and start a
+   detached host. To debug only the engine, launch **Modern shared host
+   (foreground debugging)** instead. Both profiles build the Modern solution.
+3. Existing GUI windows reconnect automatically. An existing MCP adapter
+   verifies the new registration on its next tool call. Use
+   `reko_discover_projects` to check the new instance ID and selection.
+   Clients verify changed credentials before sending a request. In-flight
+   requests interrupted by shutdown are never replayed automatically.
+4. Saved analysis results survive the restart. To regenerate them with the
+   changed engine, select the project, choose **Actions > Restart**, then
+   **Finish Decompilation** (F5). This affects everyone using that project.
+
+After updating frontend code, relaunch those frontends once to load the
+new client library. Automatic rediscovery applies to subsequent host changes.
 
 The legacy explicit launcher still accepts `--frontend avalonia` and
 `--frontend mcp`. It exits with its children unless `--keep-alive` and a

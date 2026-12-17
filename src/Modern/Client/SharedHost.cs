@@ -11,7 +11,7 @@ namespace Reko.Modern.Client;
 // A store, not a document or frontend, is the unit of discovery and exclusive ownership.
 public sealed class SharedHost
 {
-    private sealed record Registration(int Version, Guid InstanceId, int ProcessId, string Store, ConnectionOptions Connection);
+    internal sealed record Registration(int Version, Guid InstanceId, int ProcessId, string Store, ConnectionOptions Connection);
     private readonly string registry;
     private readonly string entry;
     public string Store { get; }
@@ -91,6 +91,13 @@ public sealed class SharedHost
 
     private async Task<HostClient?> ProbeAsync(CancellationToken token)
     {
+        var item = await ResolveAsync(null, token);
+        return item is null ? null : new HostClient(this, item);
+    }
+
+    // Existing clients only follow registrations. Polling a stopped host must never start it.
+    internal Registration? ReadRegistration()
+    {
         if (!File.Exists(entry)) return null;
         try
         {
@@ -109,17 +116,30 @@ public sealed class SharedHost
             item.Connection.Validate();
             using var process = Process.GetProcessById(item.ProcessId);
             if (process.HasExited) return null;
+            return item;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException
+            or JsonException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    internal async Task<Registration?> ResolveAsync(Registration? verified, CancellationToken token)
+    {
+        var item = ReadRegistration();
+        if (item is null || item == verified) return item;
+        try
+        {
             // Do not send a bearer token to a port which may have been reassigned.
             var nonce = Guid.NewGuid();
             var probe = new HostClient(item.Connection with { AccessToken = "probe" }, TimeSpan.FromSeconds(2));
             var proof = await probe.CallAsync<HostProof>("host.probe", new HostChallenge(nonce), token);
             var expected = HostProof.Sign(SHA256.HashData(Encoding.UTF8.GetBytes(item.Connection.AccessToken)),
                 nonce, item.InstanceId, item.ProcessId);
-            if (proof != expected) return null;
-            return new HostClient(item.Connection) { SharedInstanceId = item.InstanceId };
+            return proof == expected && ReadRegistration() == item ? item : null;
         }
-        catch (Exception e) when (e is IOException or ArgumentException or JsonException or TimeoutException
-            or NetMQ.NetMQException or HostException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception e) when (e is JsonException or TimeoutException or NetMQ.NetMQException or HostException)
         {
             return null;
         }
@@ -136,27 +156,30 @@ public sealed class SharedHost
         catch (IOException) { return false; }
     }
 
+    // Called with the startup lock held. The host owns the store a little longer
+    // than its registration, both during startup and while draining on shutdown.
+    private async Task<HostClient?> FindOwnerAsync(CancellationToken token)
+    {
+        if (await ProbeAsync(token) is { } existing) return existing;
+        for (var attempt = 0; attempt < 30 && !StoreAvailable(); ++attempt)
+        {
+            await Task.Delay(100, token);
+            if (File.Exists(entry))
+            {
+                if (await ProbeAsync(token) is { } owner) return owner;
+                break;
+            }
+        }
+        if (!StoreAvailable())
+            throw new InvalidOperationException("The session store has an unverified or incompatible owner. Check its version or attach using its endpoint and token.");
+        Unpublish();
+        return null;
+    }
+
     public async Task<HostClient> ConnectOrStartAsync(CancellationToken token = default)
     {
         using var gate = await LockAsync(token);
-        if (await ProbeAsync(token) is { } existing) return existing;
-        // A previous launcher may have exited after spawning but before publication.
-        if (!StoreAvailable())
-        {
-            for (var i = 0; i < 30; i++)
-            {
-                await Task.Delay(100, token);
-                if (StoreAvailable()) break;
-                if (File.Exists(entry))
-                {
-                    if (await ProbeAsync(token) is { } owner) return owner;
-                    break;
-                }
-            }
-            if (!StoreAvailable())
-                throw new InvalidOperationException("The session store has an unverified or incompatible owner. Check its version or attach using its endpoint and token.");
-        }
-        Unpublish();
+        if (await FindOwnerAsync(token) is { } existing) return existing;
         await StartAsync(token);
         return await ProbeAsync(token)
             ?? throw new IOException("The new host failed identity verification.");
@@ -165,12 +188,7 @@ public sealed class SharedHost
     public async Task<bool> ShutdownAsync(CancellationToken token = default)
     {
         using var gate = await LockAsync(token);
-        if (await ProbeAsync(token) is not { } host)
-        {
-            if (!StoreAvailable()) throw new InvalidOperationException("Cannot verify the owner of the session store.");
-            Unpublish();
-            return false;
-        }
+        if (await FindOwnerAsync(token) is not { } host) return false;
         await host.ShutdownAsync(host.SharedInstanceId!.Value, token);
         for (var i = 0; i < 300; i++)
         {

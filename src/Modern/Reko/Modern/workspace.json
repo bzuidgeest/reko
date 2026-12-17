@@ -1,0 +1,16 @@
+{
+  "diagnosticFilter": {
+    "errors": true,
+    "warnings": true,
+    "information": true
+  },
+  "styles": {},
+  "shortcuts": {},
+  "theme": "Dark",
+  "width": 1280,
+  "height": 850,
+  "maximized": false,
+  "recentInputs": [],
+  "layout": null,
+  "searchAreas": null
+}

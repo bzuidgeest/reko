@@ -9,10 +9,8 @@ Decompiling the DOS version of *Fury of the Furries* `INTRO.EXE` reduces
 fn0B38_01A8: warning: Structure analysis stopped making progress, quitting. Please report this issue at https://github.com/uxmal/reko
 ```
 
-The same problem occurs in the command-line decompiler and in a shared
-Modern session. The scanner misses a far return in a nested callee. A
-second issue in SSA cleanup leaves an unreachable loop in the caller's
-control-flow graph.
+The scanner misses a far return in a nested callee. A second issue in SSA
+cleanup leaves an unreachable loop in the caller's control-flow graph.
 
 ## Environment and sample
 
@@ -127,7 +125,6 @@ dotnet test src/UnitTests/UnitTests.csproj -c Release -p:Platform=x64 \
 
 - **953 passed, 0 failed, 25 skipped** out of 978 cases, including all three focused cases.
 - **Command line** — The generated function grew from 4 to 945 lines and ended with `return ax_2946;`. The only difference between the two decompilation logs was removal of the reported warning.
-- **Modern host and MCP** — A fresh isolated host completed the same input. MCP returned 945 lines for the procedure, zero structure-progress warnings and zero omitted diagnostics.
 
 The line count records the observed output for this build. The regression
 tests check control flow directly. Other warnings from the sample remain.

@@ -14,14 +14,23 @@ public sealed class HostException(string code, string message) : Exception(messa
 
 public sealed class HostClient
 {
-    private readonly ConnectionOptions connection;
+    private readonly ConnectionOptions? explicitConnection;
+    private readonly SharedHost? registry;
+    private volatile SharedHost.Registration? registration;
     private readonly TimeSpan timeout;
-    public Guid? SharedInstanceId { get; internal init; }
+    public Guid? SharedInstanceId => registration?.InstanceId;
+
+    internal HostClient(SharedHost registry, SharedHost.Registration registration)
+    {
+        this.registry = registry;
+        this.registration = registration;
+        timeout = TimeSpan.FromSeconds(30);
+    }
 
     public HostClient(ConnectionOptions connection, TimeSpan? timeout = null)
     {
         connection.Validate();
-        this.connection = connection;
+        explicitConnection = connection;
         this.timeout = timeout ?? TimeSpan.FromSeconds(30);
         if (this.timeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(timeout));
@@ -251,7 +260,7 @@ public sealed class HostClient
                 delay = 250;
             }
             catch (Exception exception) when (exception is TimeoutException or NetMQException
-                || exception is HostException { Code: "HostStopping" })
+                || exception is HostException { Code: "HostStopping" or "HostUnavailable" })
             {
                 error = exception.Message;
                 state = null;
@@ -282,9 +291,19 @@ public sealed class HostClient
     }
 
     public Task<T> CallAsync<T>(string method, object parameters, CancellationToken token = default) =>
-        Task.Run(() =>
+        Task.Run(async () =>
         {
             token.ThrowIfCancellationRequested();
+            // Resolve before sending. Keep one immutable endpoint/token pair for the entire call.
+            SharedHost.Registration? target = null;
+            if (registry is not null)
+            {
+                target = await registry.ResolveAsync(registration, token)
+                    ?? throw new HostException("HostUnavailable", "Waiting for a verified shared host for this session store.");
+                registration = target;
+            }
+            token.ThrowIfCancellationRequested();
+            var connection = target?.Connection ?? explicitConnection!;
             var request = new RpcRequest(WireProtocol.Version, Guid.NewGuid(), connection.AccessToken,
                 method, JsonSerializer.SerializeToElement(parameters, WireProtocol.Json));
             using var socket = new DealerSocket();
@@ -294,9 +313,16 @@ public sealed class HostClient
                 throw new TimeoutException("The host request could not be sent.");
 
             var clock = Stopwatch.StartNew();
+            var nextCheck = TimeSpan.FromMilliseconds(500);
             while (clock.Elapsed < timeout)
             {
                 token.ThrowIfCancellationRequested();
+                if (registry is not null && clock.Elapsed >= nextCheck)
+                {
+                    if (registry.ReadRegistration() != target)
+                        throw new HostException("HostUnavailable", "Shared host changed during the request. It may have been accepted and was not retried.");
+                    nextCheck = clock.Elapsed + TimeSpan.FromMilliseconds(500);
+                }
                 if (!socket.TryReceiveFrameString(TimeSpan.FromMilliseconds(100), out var frame))
                     continue;
                 var response = JsonSerializer.Deserialize<RpcResponse>(frame, WireProtocol.Json)

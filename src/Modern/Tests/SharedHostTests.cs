@@ -116,15 +116,25 @@ public sealed partial class HostWorkflowTests
                 var picking = window.PickProjectAsync();
                 var picker = window.OwnedWindows.Single();
                 picker.UpdateLayout();
-                picker.GetVisualDescendants().OfType<ListBox>().Single().SelectedItem = model.Sessions.Single(s => s.Id == id);
+                var list = picker.GetVisualDescendants().OfType<ListBox>().Single();
+                Assert.That(list.ItemCount, Is.EqualTo(model.AvailableProjects.Count));
+                list.SelectedItem = model.AvailableProjects.Single(s => s.Id == id);
                 picker.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label))
                     .RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 await picking;
             }
+            Assert.That(model.AvailableProjects.Single().Id, Is.EqualTo(id));
+            Assert.That(model.SelectedSession, Is.Null);
+            Assert.That(model.ProjectNodes, Is.Empty);
             await Pick("Cancel");
-            Assert.That(model.Sessions, Has.Count.EqualTo(1));
+            await model.RefreshCommand.ExecuteAsync(null);
+            Assert.That(model.Sessions, Is.Empty);
+            Assert.That(model.ProjectNodes, Is.Empty);
+            Assert.That(model.Diagnostics, Is.Empty);
+            Assert.That(model.SelectedProgram, Is.Null);
             await Pick("Open new project…");
             Assert.That(model.SelectedSession!.Id, Is.Not.EqualTo(id), model.Status);
+            Assert.That(model.ProjectNodes.Single().SessionId, Is.EqualTo(model.SelectedSession.Id));
             await Pick("Join project");
             Assert.That(model.SelectedSession!.Id, Is.EqualTo(id));
             Assert.That(model.SelectedProjectNode!.SessionId, Is.EqualTo(id));
@@ -135,6 +145,112 @@ public sealed partial class HostWorkflowTests
             Assert.That(choices.SelectedSessionId, Is.Null);
         }
         finally { window.Close(); }
+    });
+
+    [AvaloniaTest]
+    public Task SharedHostStartWindowWaitsForSelection() => WithSharedHost(async (host, token) =>
+    {
+        var gui = await host.ConnectOrStartAsync(token);
+        var project = await gui.OpenBinaryAsync(binary, token);
+        var picks = 0;
+        using var model = new MainViewModel(gui, () =>
+        {
+            picks++;
+            return Task.FromResult<string?>(null);
+        });
+        await model.ConnectAsync();
+        var start = new StartWindow();
+        var window = new MainWindow { DataContext = model };
+        start.Show();
+        try
+        {
+            start.Attach(model, window.Show);
+            var open = start.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Open a binary")
+                .FindAncestorOfType<Button>()!;
+            open.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.That(picks, Is.EqualTo(1));
+            Assert.That(window.IsVisible, Is.False);
+            Assert.That(start.IsVisible, Is.True);
+            Assert.That(model.SelectedSession, Is.Null);
+
+            var search = start.FindControl<TextBox>("Search")!;
+            var shared = start.FindControl<StackPanel>("Shared")!;
+            search.Text = "no-such-project";
+            while (shared.Children.OfType<Button>().Any()) await Task.Delay(10, token);
+            search.Text = Path.GetFileName(binary);
+            while (!shared.Children.OfType<Button>().Any()) await Task.Delay(10, token);
+            shared.Children.OfType<Button>().Single().RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            while (!window.IsVisible) await Task.Delay(10, token);
+            Assert.That(model.SelectedSession!.Id, Is.EqualTo(project.Id));
+            Assert.That(model.Sessions, Has.Count.EqualTo(1));
+        }
+        finally
+        {
+            start.Close();
+            window.Close();
+        }
+    });
+
+    [AvaloniaTest]
+    public Task SharedHostRediscoveryKeepsExistingClientsAndLocalSelection() => WithSharedHost(async (host, token) =>
+    {
+        var gui = await SharedHost.ConnectAsync(token);
+        var original = gui.SharedInstanceId!.Value;
+        using var model = new MainViewModel(gui, () => Task.FromResult<string?>(binary));
+        await model.ConnectAsync();
+        await model.OpenCommand.ExecuteAsync(null);
+        var first = model.SelectedSession!.Id;
+        await using var adapter = await StartAdapter(token);
+        await Call<SessionInfo>(adapter, "reko_select_session", token, new() { ["sessionId"] = first });
+
+        Assert.That(await host.ShutdownAsync(token), Is.True);
+        while (model.IsConnected) await Task.Delay(50, token);
+        var offline = await adapter.CallToolAsync("reko_discover_projects", new Dictionary<string, object?>(), cancellationToken: token);
+        Assert.That(offline.IsError, Is.True);
+        Assert.That(offline.Content.OfType<TextContentBlock>().Single().Text, Does.Contain("shared host is unavailable"));
+        Assert.That(await host.ShutdownAsync(token), Is.False, "Neither watcher nor MCP should restart a stopped host.");
+
+        var replacement = await host.ConnectOrStartAsync(token);
+        Assert.That(replacement.SharedInstanceId, Is.Not.EqualTo(original));
+        var choices = await Call<ProjectChoices>(adapter, "reko_discover_projects", token);
+        Assert.That(choices.Host.InstanceId, Is.EqualTo(replacement.SharedInstanceId));
+        Assert.That(choices.SelectedSessionId, Is.EqualTo(first));
+        var path = Path.Combine(SharedHost.Home, "other.elf");
+        File.Copy(binary, path);
+        var other = await replacement.OpenBinaryAsync(path, token);
+        while (!model.IsConnected || model.AvailableProjects.Count != 2) await Task.Delay(50, token);
+        Assert.That(gui.SharedInstanceId, Is.EqualTo(replacement.SharedInstanceId));
+        Assert.That(model.SelectedSession!.Id, Is.EqualTo(first));
+        Assert.That(model.ProjectNodes.Single().SessionId, Is.EqualTo(first));
+        Assert.That(Assert.ThrowsAsync<HostException>(() => gui.ShutdownAsync(original, token))!.Code, Is.EqualTo("WrongInstance"));
+        await replacement.CloseSessionAsync(new(first, choices.Projects.Single().Revision), token);
+        while (model.SelectedSession is not null) await Task.Delay(50, token);
+        Assert.That(model.ProjectNodes, Is.Empty);
+        Assert.That(model.AvailableProjects.Single().Id, Is.EqualTo(other.Id));
+        Assert.That((await Call<ProjectChoices>(adapter, "reko_discover_projects", token)).SelectedSessionId, Is.Null);
+    });
+
+    [AvaloniaTest]
+    public Task SharedHostRestoresDocumentsOnlyAfterJoin() => WithSharedHost(async (host, token) =>
+    {
+        var gui = await host.ConnectOrStartAsync(token);
+        var path = Path.Combine(SharedHost.Home, "workspace.json");
+        Guid id;
+        using (var first = new MainViewModel(gui, () => Task.FromResult<string?>(binary), preferences: new WorkspacePreferences(path)))
+        {
+            await first.ConnectAsync();
+            await first.OpenCommand.ExecuteAsync(null);
+            id = first.SelectedSession!.Id;
+            await first.MemoryCommand.ExecuteAsync(null);
+            Assert.That(first.OpenDocuments.OfType<MemoryDocument>().Any(), Is.True, first.Status);
+            first.SaveWorkspacePreferences();
+        }
+        using var second = new MainViewModel(gui, () => Task.FromResult<string?>(null), preferences: new WorkspacePreferences(path));
+        await second.ConnectAsync();
+        Assert.That(second.OpenDocuments.OfType<MemoryDocument>(), Is.Empty);
+        Assert.That(second.SelectedSession, Is.Null);
+        await second.JoinProjectAsync(id);
+        Assert.That(second.OpenDocuments.OfType<MemoryDocument>().Single().SessionId, Is.EqualTo(id), second.Status);
     });
 
     [Test]
@@ -161,9 +277,10 @@ public sealed partial class HostWorkflowTests
             await File.WriteAllTextAsync(entry, registration.ToJsonString(), token);
             Assert.ThrowsAsync<InvalidOperationException>(() => SharedHost.ConnectAsync(token));
             Assert.That(File.Exists(entry), Is.True);
-            Assert.That((await attached.GetHostInfoAsync(token)).InstanceId, Is.EqualTo(instance));
+            Assert.That(Assert.ThrowsAsync<HostException>(() => attached.GetHostInfoAsync(token))!.Code, Is.EqualTo("HostUnavailable"));
             registration["version"] = WireProtocol.Version;
             await File.WriteAllTextAsync(entry, registration.ToJsonString(), token);
+            Assert.That((await attached.GetHostInfoAsync(token)).InstanceId, Is.EqualTo(instance));
         }
         finally
         {

@@ -37,40 +37,60 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // Only a successful handoff replaces the start window as the main window.
+            desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             var preferences = new WorkspacePreferences(Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Reko", "Modern", "workspace.json"));
             var window = new MainWindow(preferences);
-            window.StartupMessage.IsVisible = true;
+            var start = SharedHost.Explicit ? null : new StartWindow();
+            Window first = (Window?) start ?? window;
+            var message = start?.Message ?? window.StartupMessage;
+            message.IsVisible = true;
             var lifetime = new CancellationTokenSource();
             MainViewModel? model = null;
-            window.Opened += async (_, _) =>
+            var dialogs = new WindowDialogs(first);
+            first.Opened += async (_, _) =>
             {
                 try
                 {
                     var client = await SharedHost.ConnectAsync(lifetime.Token);
                     if (lifetime.IsCancellationRequested) return;
-                    model = new MainViewModel(client, window.ChooseBinaryAsync, window.ChooseRawOptionsAsync,
-                        window.ChooseProjectPathAsync, preferences, new WindowDialogs(window));
+                    model = new MainViewModel(client,
+                        () => dialogs.ChooseOpenFileAsync("Open a binary or Reko project"),
+                        catalog => new RawImageDialog(catalog).ShowDialog<RawImageOptions?>(desktop.MainWindow!),
+                        window.ChooseProjectPathAsync, preferences, dialogs);
                     window.DataContext = model;
-                    window.StartupMessage.IsVisible = false;
                     await model.ConnectAsync();
-                    if (!SharedHost.Explicit && model.IsConnected && window.IsVisible)
-                        await window.PickProjectAsync();
+                    if (lifetime.IsCancellationRequested) return;
+                    if (start is null)
+                        message.IsVisible = false;
+                    else
+                        start.Attach(model, () =>
+                        {
+                            dialogs.SetOwner(window);
+                            desktop.MainWindow = window;
+                            window.Show();
+                            start.Close();
+                        });
                 }
                 catch (Exception) when (lifetime.IsCancellationRequested) { }
                 catch (Exception ex)
                 {
-                    window.StartupMessage.Text = $"Cannot connect to Reko. {ex.Message}";
-                    window.StartupMessage.IsVisible = true;
+                    message.Text = $"Cannot connect to Reko. {ex.Message}";
                 }
             };
+            if (start is not null)
+                start.Closed += (_, _) =>
+                {
+                    if (desktop.MainWindow == start) window.Close();
+                };
             window.Closed += (_, _) =>
             {
                 lifetime.Cancel();
                 model?.Dispose();
                 lifetime.Dispose();
             };
-            desktop.MainWindow = window;
+            desktop.MainWindow = first;
         }
         base.OnFrameworkInitializationCompleted();
     }
