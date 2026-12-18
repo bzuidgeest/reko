@@ -41,7 +41,7 @@ namespace Reko.Scanning
     /// </remarks>
     public class ValueSetEvaluator : ExpressionVisitor<ValueSet, BitRange>
     {
-        private const int MaxTransferTableEntries = 2000;
+        internal const int MaxTransferTableEntries = 2000;
 
         private readonly IProcessorArchitecture arch;
         private readonly IMemory memory;

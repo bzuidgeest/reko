@@ -22,6 +22,7 @@ using NUnit.Framework;
 using Reko.Arch.X86;
 using Reko.Arch.X86.Assembler;
 using Reko.Core;
+using Reko.Core.Code;
 using Reko.Core.Loading;
 using Reko.Core.Services;
 using Reko.Environments.Msdos;
@@ -56,7 +57,7 @@ namespace Reko.UnitTests.Decompiler.Scanning
         {
             sc = new ServiceContainer();
             arch = new X86ArchitectureFlat32(sc, "x86-protected-32", new Dictionary<string, object>());
-            BuildTest(Address.Ptr32(0x00100000), new FakePlatform(sc, null), asmProg);
+            BuildTest(Address.Ptr32(0x00100000), new FakePlatform(sc, arch), asmProg);
         }
 
         private void BuildTest(Address addrBase, IPlatform platform, Action<X86Assembler> asmProg)
@@ -98,6 +99,101 @@ namespace Reko.UnitTests.Decompiler.Scanning
                 proc.Write(true, Console.Out);
                 Console.Out.WriteLine();
             }
+        }
+
+        // Search the first three of four keys. The target table has a fourth
+        // valid entry too, but this dispatch cannot reach it.
+        private static byte[] CountedSearch16() =>
+        [
+            0xB9, 3, 0,                 // mov cx,3
+            0xBB, 0x20, 0,              // mov bx,20h
+            0x2E, 0x8B, 0x07,           // mov ax,cs:[bx]
+            0x3B, 0xC2,                 // cmp ax,dx
+            0x74, 6,                    // je match
+            0x83, 0xC3, 2,              // add bx,2
+            0xE2, 0xF4,                 // loop search
+            0xC3,                       // ret
+            0x2E, 0xFF, 0x67, 8,        // match: jmp word ptr cs:[bx+8]
+            0xC3, 0xC3, 0xC3, 0, 0, 0, 0, 0, 0,
+            1, 0, 3, 0, 5, 0, 7, 0,
+            0x17, 0, 0x18, 0, 0x17, 0, 0x19, 0
+        ];
+
+        [Test]
+        public void CountedSearch_RecoversOnlyReachableSlotsInOrder()
+        {
+            BuildTest16(m => m.Db(CountedSearch16()));
+            var proc = program.Procedures.Values[0];
+            var sw = proc.Statements.Select(s => s.Instruction).OfType<SwitchInstruction>().Single();
+            Assert.That(sw.Targets.Select(b => b.Address.Offset), Is.EqualTo(new[] { 0x17, 0x18, 0x17 }));
+            Assert.That(proc.Statements.Any(s => s.Address.Offset == 0x19), Is.False);
+        }
+
+        [Test]
+        public void CountedSearch_FlatPointerWithDifferentRegisterAndStride()
+        {
+            BuildTest32(m =>
+            {
+                m.Db(
+                    0xB9, 2, 0, 0, 0,           // mov ecx,2
+                    0xBE, 0x30, 0, 0x10, 0,    // mov esi,00100030h
+                    0x8B, 0x06,                 // mov eax,[esi]
+                    0x3B, 0xC2,                 // cmp eax,edx
+                    0x74, 6,                    // je match
+                    0x83, 0xC6, 4,              // add esi,4
+                    0xE2, 0xF5,                 // loop search
+                    0xC3,                       // ret
+                    0xFF, 0x66, 0x0C,           // match: jmp [esi+0Ch]
+                    0xC3, 0xC3);
+                m.Db(new byte[0x30 - 0x1B]);
+                m.Db(1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0);
+                m.Db(0x1A, 0, 0x10, 0, 0x19, 0, 0x10, 0);
+            });
+            var proc = program.Procedures.Values[0];
+            var sw = proc.Statements.Select(s => s.Instruction).OfType<SwitchInstruction>().Single();
+            Assert.That(sw.Targets.Select(b => b.Address.Offset), Is.EqualTo(new[] { 0x0010001A, 0x00100019 }));
+        }
+
+        [Test]
+        public void CountedSearch_RejectsPartialRegisterWrite()
+        {
+            var bytes = CountedSearch16();
+            bytes[7] = 0x8A;
+            bytes[8] = 0x1F; // mov bl,cs:[bx] changes part of the cursor.
+            AssertNoDispatch(bytes);
+        }
+
+        [Test]
+        public void CountedSearch_RejectsWrappedTableBase()
+        {
+            var bytes = CountedSearch16();
+            bytes[4] = 0xF8;
+            bytes[5] = 0xFF;
+            bytes[22] = 0x30; // FFF8 + 30 wraps to the valid table at 0028.
+            AssertNoDispatch(bytes);
+        }
+
+        [TestCase(1, 5, TestName = "CountedSearch_TruncatedTable")]
+        [TestCase(1, 1, TestName = "CountedSearch_SingleIteration")]
+        [TestCase(8, 0x0F, TestName = "CountedSearch_ClobberedCount")]
+        [TestCase(0, 0xBA, TestName = "CountedSearch_NoInitialCount")]
+        [TestCase(1, 0, TestName = "CountedSearch_ZeroCountWraps")]
+        [TestCase(15, 1, TestName = "CountedSearch_WrongStride")]
+        [TestCase(40, 0x28, TestName = "CountedSearch_TargetInsideTable")]
+        [TestCase(45, 0x70, TestName = "CountedSearch_InvalidLastTarget")]
+        [TestCase(8, 0x1F, TestName = "CountedSearch_ClobberedPointer")]
+        public void CountedSearch_RejectsUnprovenDispatch(int offset, byte value)
+        {
+            var bytes = CountedSearch16();
+            bytes[offset] = value;
+            AssertNoDispatch(bytes);
+        }
+
+        private void AssertNoDispatch(byte[] bytes)
+        {
+            BuildTest16(m => m.Db(bytes));
+            var proc = program.Procedures.Values[0];
+            Assert.That(proc.Statements.Select(s => s.Instruction).OfType<SwitchInstruction>(), Is.Empty);
         }
 
         [Test]

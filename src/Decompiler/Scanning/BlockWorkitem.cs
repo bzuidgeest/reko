@@ -1153,7 +1153,8 @@ namespace Reko.Scanning
             var bwsHost = new BackwardSlicerHost(program, this.arch);
             var rtlBlock = bwsHost.GetRtlBlock(blockCur!);
             var bws = new BackwardSlicer(bwsHost, rtlBlock, state);
-            return bws.DiscoverTableExtent(addrSwitch, xfer, listener);
+            return bws.DiscoverTableExtent(addrSwitch, xfer, listener)
+                ?? (xfer is RtlGoto ? CountedLoopDispatch.TryRecover(program, arch, blockCur!, addrSwitch, xfer.Target) : null);
         }
 
 
