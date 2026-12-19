@@ -216,6 +216,12 @@ namespace Reko.Core.Serialization
                         sp.ArchitectureName ?? "(null)"));
             this.platform = LoadPlatform(cfgSvc, sp.PlatformName, arch);
             this.project.LoadedMetadata = this.platform.CreateMetadata();
+            if (project.Location?.FilesystemPath is { Length: > 0 } projectPath)
+            {
+                project.SignatureDirectory = Path.GetDirectoryName(Path.GetFullPath(projectPath));
+                if (sp.Signatures is not null)
+                    project.Signatures = sp.Signatures.ConvertPaths(projectPath, relative: false);
+            }
             var typelibs = sp.MetadataFiles.Select(m => VisitMetadataFile(m));
             var sources = sp.AssemblerFiles.ToLookup(s => s.BeforeInput < 0
                 ? sp.InputFiles.Count : Math.Min(s.BeforeInput, sp.InputFiles.Count));

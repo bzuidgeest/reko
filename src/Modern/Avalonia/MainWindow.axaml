@@ -20,7 +20,7 @@
         <Separator />
         <MenuItem Header="New script file..." Tag="NewScript" Command="{Binding NewScriptCommand}" />
         <MenuItem Header="Add _binary file..." Tag="AddBinary" Command="{Binding AddBinaryCommand}" />
-        <MenuItem Header="Add _metadata file..." Tag="AddMetadata" Command="{Binding AddMetadataCommand}" />
+        <MenuItem Header="Add _metadata or signatures..." Tag="AddMetadata" Command="{Binding AddMetadataCommand}" />
         <MenuItem Header="Add scri_pt file..." Tag="AddScript" Command="{Binding AddScriptCommand}" />
         <Separator />
         <MenuItem Header="_Refresh projects" InputGesture="Ctrl+R" Tag="Refresh" Command="{Binding RefreshCommand}" />

@@ -36,6 +36,8 @@ public sealed partial class SessionManager
             session.ProcedureAssumptions = [];
             session.ProcedureSignatures = [];
             session.Outputs = [];
+            var oldScan = session.LibraryScan;
+            session.LibraryScan = null;
             session.Job = null;
             session.Info = session.Info with { JobId = null, AnalysisStage = AnalysisStage.Initial };
             session.Engine = null;
@@ -50,6 +52,7 @@ public sealed partial class SessionManager
             }
             catch
             {
+                session.LibraryScan = oldScan;
                 session.Services?.Dispose();
                 (session.Info, session.Job, session.StagedEdits, session.ProcedureAssumptions, session.ProcedureSignatures,
                     session.Outputs, session.Engine, session.Services, session.Listener, session.Scanned, session.Flowed, session.Analyzed) = previous;

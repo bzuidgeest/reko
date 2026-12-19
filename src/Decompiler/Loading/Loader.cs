@@ -513,6 +513,9 @@ namespace Reko.Loading
         /// otherwise null if the format of the file wasn't recognized.</returns>
         public TypeLibrary? LoadMetadata(ImageLocation metadataLocation, IPlatform platform, TypeLibrary typeLib)
         {
+            // Project signatures are consumed together after scanning, not as type libraries.
+            if (Signatures.FlirtLibrary.IsSignature(metadataLocation.FilesystemPath))
+                return typeLib;
             var rawBytes = LoadFileBytes(metadataLocation.FilesystemPath);
             var mdLoader = FindImageLoader<MetadataLoader>(metadataLocation, rawBytes);
             if (mdLoader is null)

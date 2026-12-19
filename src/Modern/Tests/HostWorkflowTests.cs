@@ -720,6 +720,22 @@ public sealed partial class HostWorkflowTests
         var scriptPath = Path.Combine(directory, $"mcp-{Guid.NewGuid():N}.py");
         await File.WriteAllTextAsync(scriptPath, "# project script", timeout.Token);
         var scriptSession = await Invoke<SessionInfo>("reko_open_binary", new() { ["path"] = binary });
+        var patterns = Path.Combine(Directory.CreateDirectory(Path.Combine(directory, Guid.NewGuid().ToString("N"))).FullName, "mcp.pat");
+        await File.WriteAllTextAsync(patterns, ZeroPattern, timeout.Token);
+        foreach (var action in new[] { LibraryEdit.AddFile, LibraryEdit.Disable, LibraryEdit.RemoveFile })
+        {
+            scriptSession = await Invoke<SessionInfo>("reko_edit_signature_library", new()
+            {
+                ["sessionId"] = scriptSession.Id, ["expectedRevision"] = scriptSession.Revision,
+                ["action"] = action.ToString(), ["path"] = patterns
+            });
+            var libraries = await Invoke<LibraryCatalog>("reko_list_signature_libraries", new() { ["sessionId"] = scriptSession.Id });
+            var library = libraries.Files.SingleOrDefault(f => f.Path == patterns);
+            if (action == LibraryEdit.RemoveFile)
+                Assert.That(library, Is.Null);
+            else
+                Assert.That(library?.Enabled, Is.EqualTo(action == LibraryEdit.AddFile));
+        }
         await Invoke<SessionInfo>("reko_edit_project_input", new()
         {
             ["sessionId"] = scriptSession.Id, ["kind"] = "Script", ["path"] = scriptPath,
@@ -3336,9 +3352,29 @@ public sealed partial class HostWorkflowTests
         finally { window.Close(); }
     }
 
-    private static void WriteElf(string path)
+    [Test]
+    public async Task SignatureMetadataSurvivesProjectSaveAndNamesScannedProcedures()
     {
-        var bytes = new byte[126];
+        var folder = Directory.CreateDirectory(Path.Combine(directory, Guid.NewGuid().ToString("N"))).FullName;
+        var path = Path.Combine(folder, "call.elf");
+        var pat = Path.Combine(folder, "library.pat");
+        var project = Path.Combine(folder, "library.dcproject");
+        WriteElf(path, [0xE8, 1, 0, 0, 0, 0xC3, 0x55, 0x48, 0x89, 0xE5, 0x31, 0xC0, 0x5D, 0xC3]);
+        File.WriteAllText(pat, "554889E531C05DC3".PadRight(64, '.') + " 00 0000 0008 :0000 library_return_zero\n---\n");
+        await using var manager = new SessionManager(runtime!, Path.Combine(folder, "store"));
+        var session = await manager.OpenAsync(path);
+        session = await manager.EditProjectInputAsync(new(session.Id, ProjectInputKind.Metadata, pat, true, session.Revision));
+        await manager.SaveProjectAsync(new(session.Id, project, session.Revision));
+        var reopened = await manager.OpenAsync(project);
+        Assert.That((await manager.GetProjectDetailsAsync(new(reopened.Id))).MetadataFiles, Does.Contain(pat));
+        Assert.That((await WaitAsync(manager, manager.StartScan(reopened.Id))).State, Is.EqualTo(JobState.Completed));
+        Assert.That(manager.GetProcedures(new(reopened.Id)).Items.Select(p => p.Name), Does.Contain("library_return_zero"));
+    }
+
+    private static void WriteElf(string path, byte[]? code = null)
+    {
+        code ??= [0xB8, 42, 0, 0, 0, 0xC3];
+        var bytes = new byte[120 + code.Length];
         bytes[0] = 0x7F;
         bytes[1] = (byte) 'E';
         bytes[2] = (byte) 'L';
@@ -3362,7 +3398,7 @@ public sealed partial class HostWorkflowTests
         BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(96), (ulong) bytes.Length);
         BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(104), (ulong) bytes.Length);
         BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(112), 0x1000);
-        new byte[] { 0xB8, 42, 0, 0, 0, 0xC3 }.CopyTo(bytes, 120);
+        code.CopyTo(bytes, 120);
         File.WriteAllBytes(path, bytes);
     }
 }

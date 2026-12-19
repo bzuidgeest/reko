@@ -312,3 +312,11 @@ public sealed record HostProof(string Signature)
         new(Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(key,
             System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant($"Reko/{WireProtocol.Version}/{nonce:N}/{instance:N}/{pid}")))));
 }
+
+public sealed record SignatureDirectory(string Path, bool IsDefault);
+public sealed record SignatureDirectoryEdit(string Path, string ExpectedPath);
+public enum LibraryEdit { AddDirectory, RemoveDirectory, AddFile, RemoveFile, Enable, Disable, EnableDiscovery, DisableDiscovery }
+public sealed record LibraryEditRequest(Guid SessionId, long ExpectedRevision, LibraryEdit Action, string? Path = null);
+public sealed record LibraryFile(string Path, string? Directory, bool Global, bool Enabled, int? Matches, string? Problem, bool Metadata = false);
+public sealed record LibraryCatalog(long Revision, string GlobalDirectory, string ProjectDirectory, string[] ExtraDirectories,
+    LibraryFile[] Files, bool DiscoverProcedures, bool NeedsRescan);

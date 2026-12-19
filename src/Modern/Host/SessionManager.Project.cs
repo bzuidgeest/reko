@@ -175,6 +175,7 @@ public sealed partial class SessionManager
             IsCandidate = true,
             AnalysisOptions = session.AnalysisOptions,
             InputHashes = new(session.InputHashes, PathComparer),
+            LibrarySettings = session.LibrarySettings,
             ProjectEdits = session.ProjectEdits.ToArray(),
             ProgramPropertyEdits = new(session.ProgramPropertyEdits),
             ProcedureAssumptions = new(session.ProcedureAssumptions),

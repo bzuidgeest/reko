@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Reko.Modern.Protocol;
 
 namespace Reko.Modern.Avalonia;
 
@@ -17,8 +18,17 @@ public partial class MainWindow
 
     private async void OptionsClicked(object? sender, RoutedEventArgs e)
     {
-        var result = await new OptionsDialog(paneStyles).ShowDialog<Dictionary<string, PaneStyle>?>(this);
+        SignatureDirectory? directory = null;
+        if (model is { IsConnected: true })
+        {
+            try { directory = await model.GetSignatureDirectoryAsync(); }
+            catch (Exception ex) { model.ReportWorkspaceError(ex); }
+        }
+        var dialog = new OptionsDialog(paneStyles, directory);
+        var result = await dialog.ShowDialog<Dictionary<string, PaneStyle>?>(this);
         if (result is null) return;
+        if (directory is not null && model is not null && dialog.Folder != (directory.IsDefault ? "" : directory.Path))
+            await model.SetSignatureDirectoryAsync(dialog.Folder, directory.Path);
         paneStyles = result;
         ApplyPaneStyles();
         SaveAppearance();
@@ -103,7 +113,9 @@ public abstract class StyledView : Control
 
 internal sealed class OptionsDialog : DialogBase
 {
-    public OptionsDialog(Dictionary<string, PaneStyle> current) : base("Options – Fonts and colors", 660, 480)
+    public string Folder { get; private set; } = "";
+
+    public OptionsDialog(Dictionary<string, PaneStyle> current, SignatureDirectory? directory) : base("Options", 690, 540)
     {
         var edits = new Dictionary<string, PaneStyle>(current);
         string[] names = ["Memory", "Memory code", "Memory data", "Memory unknown", "Memory selection",
@@ -170,7 +182,27 @@ internal sealed class OptionsDialog : DialogBase
         fg.TextChanged += (_, _) => Preview();
         bg.TextChanged += (_, _) => Preview();
         reset.Click += (_, _) => { edits.Clear(); Load(); };
-        ok.Click += (_, _) => Close(edits);
+        var folder = new TextBox
+        {
+            Text = directory is { IsDefault: false } ? directory.Path : "",
+            PlaceholderText = directory?.Path,
+            IsEnabled = directory is not null
+        };
+        var browse = new Button { Content = "Browse…", IsEnabled = directory is not null };
+        browse.Click += async (_, _) => folder.Text = await new WindowDialogs(this).ChooseFolderAsync("Global signature folder") ?? folder.Text;
+        var defaults = new Button { Content = "Use default" };
+        defaults.Click += (_, _) => { folder.Text = ""; folder.PlaceholderText = "Engine folder / signatures"; };
+        var libraries = new StackPanel
+        {
+            Margin = new Thickness(8, 18), Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = "Global signature folder" }, folder, Buttons(defaults, browse),
+                new TextBlock { Text = "The host searches this folder and its subfolders for .pat and .sig files. Leave it blank to use the signatures folder beside reko.dll.", TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "Manage local folders and enable or disable files for this project by right-clicking Signatures in the project tree.", TextWrapping = TextWrapping.Wrap }
+            }
+        };
+        ok.Click += (_, _) => { Folder = folder.Text?.Trim() ?? ""; Close(edits); };
         cancel.Click += (_, _) => Close(null);
         var settings = new StackPanel { Spacing = 6, Margin = new Thickness(14, 0, 0, 0), Children =
         {
@@ -179,7 +211,11 @@ internal sealed class OptionsDialog : DialogBase
         }};
         Content = new ScrollViewer { Content = new StackPanel { Margin = new Thickness(16), Spacing = 12, Children =
         {
-            new DockPanel { Children = { panes, settings } }, Buttons(reset, ok, cancel)
+            new TabControl { Items =
+            {
+                new TabItem { Header = "Fonts and colors", Content = new DockPanel { Children = { panes, settings } } },
+                new TabItem { Header = "Signatures", Content = libraries }
+            }}, Buttons(reset, ok, cancel)
         }}};
         panes.SelectedIndex = 0;
     }

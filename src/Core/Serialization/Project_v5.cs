@@ -79,6 +79,10 @@ namespace Reko.Core.Serialization
         [XmlElement("metadata", typeof(MetadataFile_v3))]
         public List<MetadataFile_v3> MetadataFiles;
 
+        /// <summary>Optional local function signature settings.</summary>
+        [XmlElement("signatures")]
+        public SignatureSettings? Signatures { get; set; }
+
         /// <summary>
         /// Files to assemble.
         /// </summary>

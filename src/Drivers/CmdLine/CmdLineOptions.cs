@@ -43,6 +43,7 @@ public class CmdLineOptions
     public string? Entry { get; set; }
     public string? Loader { get; set; }
     public string? DefaultTo { get; set; }
+    public List<string> Signatures { get; } = [];
     public string? Metadata { get; set; }
     public string? Data { get; set; }
     public List<string> Regs { get; }

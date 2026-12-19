@@ -28,6 +28,8 @@ public sealed partial class SessionManager : IAsyncDisposable
         public bool Scanned;
         public bool Flowed;
         public Dictionary<string, ScriptWatch> ScriptWatches = new(PathComparer);
+        public Reko.Core.Serialization.SignatureSettings? LibrarySettings;
+        public LibraryScan? LibraryScan;
         public ProjectInputEdit[] ProjectEdits = [];
         public Dictionary<Guid, ProgramPropertyEdit> ProgramPropertyEdits = [];
         public Dictionary<Guid, RegisterValue[]> ProcedureAssumptions = [];
@@ -381,7 +383,7 @@ public sealed partial class SessionManager : IAsyncDisposable
             if (!session.Scanned)
             {
                 operations.Add(("Extracting resources", engine.ExtractResources));
-                operations.Add(("Scanning", engine.ScanPrograms));
+                operations.Add(("Scanning", () => ScanWithLibraries(session, engine)));
                 operations.Add(("Applying scan edits", () =>
                     ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Scanned)));
             }

@@ -65,7 +65,7 @@
               <MenuItem Header="Register values..." Command="{Binding Workspace.RegisterValuesCommand}" />
               <Separator />
               <MenuItem Header="Add binary file..." Command="{Binding Workspace.AddBinaryCommand}" />
-              <MenuItem Header="Add metadata file..." Command="{Binding Workspace.AddMetadataCommand}" />
+              <MenuItem Header="Add metadata or signatures..." Command="{Binding Workspace.AddMetadataCommand}" />
               <MenuItem Header="Add script file..." Command="{Binding Workspace.AddScriptCommand}" />
               <MenuItem Header="New script file..." Command="{Binding Workspace.NewScriptCommand}" />
               <MenuItem Header="Remove from project" Command="{Binding Workspace.RemoveProjectInputCommand}" InputGesture="{Binding Gesture, Source={x:Static vm:PaneShortcut.ProjectRemove}}" />
@@ -85,7 +85,7 @@
           </TreeView.Styles>
           <TreeView.ItemTemplate>
             <TreeDataTemplate x:DataType="vm:ProjectNode" ItemsSource="{Binding Children}">
-              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2" ContextRequested="ProjectContextRequested">
                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ToolTip}" />
               </StackPanel>
             </TreeDataTemplate>

@@ -99,6 +99,12 @@ namespace Reko.Core
         /// </summary>
         public TypeLibrary LoadedMetadata { get; set; }
 
+        /// <summary>Signature search paths and overrides for this project.</summary>
+        public Serialization.SignatureSettings Signatures { get; set; } = new();
+
+        /// <summary>Local signature search root for a saved project.</summary>
+        public string? SignatureDirectory { get; set; }
+
         /// <inheritdoc/>
         public T Accept<T, C>(ILoadedImageVisitor<T, C> visitor, C context)
             => visitor.VisitProject(this, context);

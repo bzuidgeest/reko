@@ -192,6 +192,8 @@ namespace Reko.CmdLine
                     this.listener.Error("Cannot decompile {0}.", fileName);
                     return;
                 }
+                foreach (var path in options.Signatures)
+                    project.MetadataFiles.Add(new MetadataFile { Location = ImageLocation.FromUri(path) });
                 var decompiler = new Decompiler(project, services);
                 dcSvc.Decompiler = decompiler;
 
@@ -284,6 +286,8 @@ namespace Reko.CmdLine
                     this.listener.Error("Cannot dump {0}.", fileName);
                     return;
                 }
+                foreach (var path in options.Signatures)
+                    project.MetadataFiles.Add(new MetadataFile { Location = ImageLocation.FromUri(path) });
                 var decompiler = new Decompiler(project, services);
                 dcSvc.Decompiler = decompiler;
 
@@ -427,6 +431,8 @@ namespace Reko.CmdLine
                 };
                 var program = LoadProgram(options, loadDetails);
                 var project = Project.FromSingleProgram(program);
+                foreach (var path in options.Signatures)
+                    project.MetadataFiles.Add(new MetadataFile { Location = ImageLocation.FromUri(path) });
                 var decompiler = new Decompiler(project, services);
                 dcSvc.Decompiler = decompiler;
 
@@ -604,6 +610,15 @@ namespace Reko.CmdLine
                         parsedArgs.Heuristics.AddRange(args[i + 1].Split(','));
                         ++i;
                     }
+                }
+                else if (args[i] == "--signature")
+                {
+                    if (++i >= args.Length || Path.GetExtension(args[i]).ToLowerInvariant() is not (".sig" or ".pat"))
+                    {
+                        w.WriteLine("error: expected a .sig or .pat file.");
+                        return null;
+                    }
+                    parsedArgs.Signatures.Add(Path.GetFullPath(args[i]));
                 }
                 else if (args[i] == "--metadata")
                 {
@@ -794,6 +809,7 @@ namespace Reko.CmdLine
             w.WriteLine("    shingle               Use shingle assembler to discover more procedures");
             w.WriteLine("    calls-respect-abi     Assume procedure calls respect the platform ABI");
             w.WriteLine(" --aggressive-branch-removal Be more aggressive in removing unused branches");
+            w.WriteLine(" --signature <file>       Recognize library procedures from .pat or .sig (repeatable)");
             w.WriteLine(" --metadata <filename>    Use the file <filename> as a source of metadata");
             w.WriteLine(" --time-limit <s>         Limit execution time to s seconds");
             w.WriteLine(" --debug-trace-proc <p1>[,<p2>...]  Debug: trace Reko analysis phases of the");

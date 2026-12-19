@@ -32,6 +32,7 @@ using Reko.Loading;
 using Reko.Scanning;
 using Reko.Services;
 using Reko.Structure;
+using Reko.Signatures;
 using Reko.Typing;
 using System;
 using System.Collections.Generic;
@@ -600,6 +601,12 @@ namespace Reko
                 program.Architecture.CreateProcessorState());
         }
 
+        /// <summary>Host-selected inputs. A null value uses the project's search paths.</summary>
+        public IReadOnlyList<string>? SignatureFiles { get; set; }
+
+        /// <summary>Names contributed by each library and errors from the most recent scan.</summary>
+        public Dictionary<string, (int Count, string? Problem)> SignatureResults { get; } = new();
+
 		/// <summary>
 		/// Generates the control flow graph and finds executable code in each program.
 		/// </summary>
@@ -608,11 +615,32 @@ namespace Reko
 			if (Project is null || Project.Programs.Count == 0)
 				throw new InvalidOperationException("Programs must be loaded first.");
             Project.FireScriptEvent(ScriptEvent.OnProgramDecompiling);
+            SignatureResults.Clear();
+            var libraries = new Dictionary<string, FlirtLibrary>();
+            var paths = SignatureFiles ?? SignatureSearch.Find(Project)
+                .Where(s => s.Enabled && s.Problem is null).Select(s => s.Path).ToArray();
+            foreach (var path in paths)
+            {
+                try
+                {
+                    var fs = services.RequireService<IFileSystemService>();
+                    var library = FlirtLibrary.Load(path, fs.ReadAllBytes(path));
+                    if (Project.Programs.Any(p => library.Supports(p.Architecture.Name)))
+                        libraries[path] = library;
+                    else
+                        SignatureResults[path] = (0, "Different or unsupported processor");
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or OverflowException or UnauthorizedAccessException)
+                {
+                    SignatureResults[path] = (0, ex.Message);
+                    eventListener.Warn(new NullCodeLocation(path), "Cannot load signatures from {0}. {1}", path, ex.Message);
+                }
+            }
             foreach (Program program in Project.Programs)
             {
                 try
                 {
-                    ScanProgram(program);
+                    ScanProgram(program, libraries.Values);
                 } 
                 catch (Exception ex)
                 {
@@ -623,10 +651,12 @@ namespace Reko
                         program.Location);
                 }
             }
+            foreach (var (path, library) in libraries)
+                SignatureResults[path] = (library.Recognized, null);
             Project.FireScriptEvent(ScriptEvent.OnProgramScanned);
         }
 
-        private void ScanProgram(Program program)
+        private void ScanProgram(Program program, ICollection<FlirtLibrary> libraries)
         {
             try
             {
@@ -635,6 +665,13 @@ namespace Reko
                     eventListener.Progress.ShowStatus("Rewriting reachable machine code.");
                     scanner = CreateScanner(program);
                     scanner.ScanImage();
+                    if (libraries.Count != 0)
+                    {
+                        if (Project.Signatures.DiscoverProcedures)
+                            FlirtLibrary.Discover(program, scanner, libraries);
+                        int count = FlirtLibrary.Recognize(program, libraries);
+                        eventListener.Info($"Recognized {count} library procedures in {program.Name}.");
+                    }
                     eventListener.Progress.ShowStatus("Finished rewriting reachable machine code.");
                 }
             }

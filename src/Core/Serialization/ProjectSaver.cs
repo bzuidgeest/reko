@@ -95,6 +95,8 @@ namespace Reko.Core.Serialization
                 InputFiles = inputFiles,
                 AssemblerFiles = assemblerFiles,
                 MetadataFiles = metadataFiles,
+                Signatures = project.Signatures is { Directories.Length: 0, Files.Length: 0, Disabled.Length: 0, DiscoverProcedures: false }
+                    ? null : project.Signatures.ConvertPaths(projectLocation.FilesystemPath, relative: true),
                 ScriptFiles = scriptFiles,
             };
             return sp;

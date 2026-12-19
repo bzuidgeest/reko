@@ -23,6 +23,7 @@ public interface IWorkspaceDialogs
     Task EditStructureAsync(Func<StructureDraft, Task<StructurePreview>> preview);
     Task EditSegmentAsync(MemoryRegionInfo? segment, string architecture, FormatCatalog catalog);
     Task<string?> ChooseOpenFileAsync(string title);
+    Task<string?> ChooseFolderAsync(string title) => PromptAsync(title, "Absolute folder path", "");
     Task<string?> ChooseSaveFileAsync(string title, string extension, string suggestedName);
     Task<string?> PromptAsync(string title, string label, string initial);
     Task<string?> MarkTypeAsync(string hint, Func<string, Task<DeclarationCheck>> check);
@@ -58,6 +59,12 @@ public sealed class WindowDialogs(Window owner) : IWorkspaceDialogs
 
     public Task EditSegmentAsync(MemoryRegionInfo? segment, string architecture, FormatCatalog catalog) =>
         new SegmentDialog(segment, architecture, catalog).ShowDialog(owner);
+
+    public async Task<string?> ChooseFolderAsync(string title)
+    {
+        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
+        return folders.FirstOrDefault()?.TryGetLocalPath();
+    }
 
     public async Task<string?> ChooseOpenFileAsync(string title)
     {

@@ -908,12 +908,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task LoadProjectProgramAsync(SessionInfo session, ProgramInfo program)
     {
         ProjectDetails details;
+        LibraryCatalog libraries;
         ProgramProperties properties;
         SegmentInfo[] segments;
         ResourcePage resources;
         try
         {
             details = await client.GetProjectDetailsAsync(session.Id, token);
+            libraries = await client.GetLibrariesAsync(session.Id, token);
             properties = await client.GetProgramPropertiesAsync(new(session.Id, program.Id), token);
             segments = await client.GetSegmentsAsync(new(session.Id, program.Id), token);
             resources = await client.GetResourcesAsync(new(session.Id, program.Id, ExpectedRevision: session.Revision), token);
@@ -941,7 +943,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 });
             root.Children.Add(group);
         }
-        AddFiles("MetadataFiles", "Metadata files", details.MetadataFiles);
+        AddFiles("MetadataFiles", "Metadata files", details.MetadataFiles
+            .Where(path => Path.GetExtension(path).ToLowerInvariant() is not (".sig" or ".pat")).ToArray());
+        ShowLibraries(root, libraries);
         AddFiles("ScriptFiles", "Scripts", details.ScriptFiles);
         var node = ProgramNode(session, program);
         var expanded = node.Children.SelectMany(Descendants).Where(item => item.IsExpanded)
@@ -1139,6 +1143,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             break;
         case "Imports": await OpenImportsAsync(); break;
         case "CallGraph": await LoadCallGraphAsync(); break;
+        case "SignatureFile":
+            await ShowProjectPropertiesAsync();
+            break;
         case "MetadataFile":
         case "ScriptFile":
             await OpenProjectFileAsync(session, (string) node.Item!);
@@ -1179,6 +1186,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 $"Procedure\n\nName: {procedure.Name}\nAddress: {procedure.Address}\nSignature: {procedure.Signature ?? "(inferred)"}",
             "Resource" when node.Item is ResourceInfo resource =>
                 $"Resource\n\nName: {resource.Name}\nPath: {resource.Path}\nType: {resource.Type}\nExtension: {resource.FileExtension}\nLength: {resource.Length:N0} bytes",
+            "SignatureFile" or "SignatureDirectory" or "SignatureGlobal" or "SignatureLocal" => node.ToolTip ?? node.Title,
             "MetadataFile" or "ScriptFile" => $"{node.Kind}\n\nPath: {node.Item}",
             "Output" when node.Item is OutputInfo output => $"Output\n\nName: {output.Name}\nLength: {output.Length:N0} characters",
             _ => $"{node.Title}\n\nProject: {details.InputPath}"
@@ -1200,10 +1208,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task AddProjectInputAsync(ProjectInputKind kind)
     {
         var session = SelectedSession ?? throw new InvalidOperationException("Select a project.");
-        var path = kind == ProjectInputKind.Script && dialogs is not null
-            ? await Dialogs.ChooseOpenFileAsync("Add trusted script file") : await chooseBinary();
+        var path = kind switch
+        {
+            ProjectInputKind.Script when dialogs is not null => await Dialogs.ChooseOpenFileAsync("Add trusted script file"),
+            ProjectInputKind.Metadata when dialogs is not null => await Dialogs.ChooseOpenFileAsync("Add metadata or FLIRT signatures (.pat, .sig)"),
+            _ => await chooseBinary()
+        };
         if (path is null) return;
-        var updated = await client.EditProjectInputAsync(new(session.Id, kind, path, true, session.Revision), token);
+        var updated = kind == ProjectInputKind.Metadata && Path.GetExtension(path).ToLowerInvariant() is ".sig" or ".pat"
+            ? await client.EditLibraryAsync(new(session.Id, session.Revision, LibraryEdit.AddFile, path), token)
+            : await client.EditProjectInputAsync(new(session.Id, kind, path, true, session.Revision), token);
         await ApplyStateAsync(await client.GetStateAsync(token));
         if (kind == ProjectInputKind.Script) await OpenProjectFileAsync(updated, path);
         Status = $"Added {Path.GetFileName(path)} to the project.";

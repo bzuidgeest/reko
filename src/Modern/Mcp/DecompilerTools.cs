@@ -12,6 +12,23 @@ public sealed partial class DecompilerTools(HostClient client, SharedProjects pr
     public Task<SessionInfo[]> ListSessions(CancellationToken cancellationToken) =>
         client.ListSessionsAsync(cancellationToken);
 
+    [McpServerTool(Name = "reko_list_signature_libraries"), Description("List project and global FLIRT paths, enabled files, errors, match counts and whether analysis needs restarting.")]
+    public Task<LibraryCatalog> ListSignatureLibraries(Guid sessionId, CancellationToken cancellationToken) =>
+        client.GetLibrariesAsync(sessionId, cancellationToken);
+
+    [McpServerTool(Name = "reko_edit_signature_library"), Description("Add or remove local directories or individual files, enable or disable a library for this project, or toggle procedure discovery. Use absolute paths. Save the project and restart analysis for changed inputs.")]
+    public Task<SessionInfo> EditSignatureLibrary(Guid sessionId, long expectedRevision, LibraryEdit action,
+        string? path = null, CancellationToken cancellationToken = default) =>
+        client.EditLibraryAsync(new(sessionId, expectedRevision, action, path), cancellationToken);
+
+    [McpServerTool(Name = "reko_signature_directory"), Description("Read the host's global FLIRT directory.")]
+    public Task<SignatureDirectory> SignatureDirectory(CancellationToken cancellationToken) =>
+        client.GetSignatureDirectoryAsync(cancellationToken);
+
+    [McpServerTool(Name = "reko_set_signature_directory"), Description("Set the global FLIRT directory for all projects on this host. Pass the current path as expectedPath and an empty path to reset.")]
+    public Task<SignatureDirectory> SetSignatureDirectory(string path, string expectedPath, CancellationToken cancellationToken) =>
+        client.SetSignatureDirectoryAsync(new(path, expectedPath), cancellationToken);
+
     [McpServerTool(Name = "reko_save_project"), Description("Save a session as a .dcproject using the current revision. Assembler programs retain their source references, architecture and load address. Omit path to save to the session's project file; the session's own project file may be overwritten, but inputs of other sessions and the host session store cannot.")]
     public Task<SavedProject> SaveProject(Guid sessionId, long expectedRevision, string? path = null, CancellationToken cancellationToken = default) =>
         client.SaveProjectAsync(new(sessionId, path, expectedRevision), cancellationToken);
@@ -54,11 +71,11 @@ public sealed partial class DecompilerTools(HostClient client, SharedProjects pr
         long? expectedRevision = null, string[]? addresses = null, SearchView view = SearchView.Default, CancellationToken cancellationToken = default) =>
         client.FindReferencesAsync(new(sessionId, programId, address, offset, count, expectedRevision, addresses, view), cancellationToken);
 
-    [McpServerTool(Name = "reko_project_details"), Description("List project programs including assembler sources and load addresses, selected archive fragments, metadata and script input files.")]
+    [McpServerTool(Name = "reko_project_details"), Description("List project programs including assembler sources and load addresses, selected archive fragments, metadata (including FLIRT signatures) and script input files.")]
     public Task<ProjectDetails> ProjectDetails(Guid sessionId, CancellationToken cancellationToken) =>
         client.GetProjectDetailsAsync(sessionId, cancellationToken);
 
-    [McpServerTool(Name = "reko_edit_project_input"), Description("Add or remove a binary or metadata file before analysis, or a trusted script whenever analysis is idle. Adding scripts executes them on the host. Requires the current revision. Removal never deletes files.")]
+    [McpServerTool(Name = "reko_edit_project_input"), Description("Add or remove a binary or metadata file before analysis, or a trusted script whenever analysis is idle. Use kind Metadata for .pat and .sig FLIRT signatures. Adding scripts executes them on the host. Requires the current revision. Removal never deletes files.")]
     public Task<SessionInfo> EditProjectInput(Guid sessionId, ProjectInputKind kind, string path, bool add,
         long expectedRevision, CancellationToken cancellationToken) =>
         client.EditProjectInputAsync(new(sessionId, kind, path, add, expectedRevision), cancellationToken);

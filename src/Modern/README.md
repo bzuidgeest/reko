@@ -183,6 +183,12 @@ their configured endpoint and token.
   Double-click an item or press Enter to open it; use **Load more resources**
   in the tree to append further pages. Imports open an address/module/name
   document whose entries navigate to memory.
+- Expand **Signatures** in the project tree to inspect global and local FLIRT
+  libraries. Place PAT or SIG files beside the project, or right-click **Local**
+  to add files and search folders. Configure the global directory in **Tools >
+  Options > Signatures**. Right-click **Signatures** to enable optional procedure
+  discovery or reanalyze. See [library recognition](../../doc/library-signatures.md)
+  for MCP, library generation and the Ghidra Function ID export script.
 - Add binaries and metadata from **File** or the project context menu before
   analysis starts. Paths must be unique. Added binaries must match the project’s
   architecture and platform. Select an input and press Delete to remove it

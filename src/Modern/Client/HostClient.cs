@@ -173,6 +173,14 @@ public sealed class HostClient
         OpenAsync(new(path, ProjectPath: projectPath), token);
     public Task<SessionInfo> GetSessionAsync(Guid sessionId, CancellationToken token = default) =>
         CallAsync<SessionInfo>("sessions.get", new SessionRequest(sessionId), token);
+    public Task<SignatureDirectory> GetSignatureDirectoryAsync(CancellationToken token = default) =>
+        CallAsync<SignatureDirectory>("host.signature-directory", new { }, token);
+    public Task<SignatureDirectory> SetSignatureDirectoryAsync(SignatureDirectoryEdit edit, CancellationToken token = default) =>
+        CallAsync<SignatureDirectory>("host.set-signature-directory", edit, token);
+    public Task<LibraryCatalog> GetLibrariesAsync(Guid id, CancellationToken token = default) =>
+        CallAsync<LibraryCatalog>("sessions.libraries", new SessionRequest(id), token);
+    public Task<SessionInfo> EditLibraryAsync(LibraryEditRequest edit, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("sessions.edit-library", edit, token);
     public Task<ProjectDetails> GetProjectDetailsAsync(Guid sessionId, CancellationToken token = default) =>
         CallAsync<ProjectDetails>("sessions.project-details", new SessionRequest(sessionId), token);
     public Task<SessionInfo> EditProjectInputAsync(ProjectInputRequest request, CancellationToken token = default) =>

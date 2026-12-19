@@ -5,12 +5,30 @@ using Avalonia.Markup.Xaml;
 using Reko.Modern.Client;
 using Reko.Modern.Protocol;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 
 namespace Reko.Modern.Avalonia;
 
 public partial class App : Application
 {
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    private void ProjectContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (sender is not Control { DataContext: ProjectNode node } control ||
+            !node.Kind.StartsWith("Signature") || control.FindAncestorOfType<TreeView>() is not { DataContext: ProjectTool tool } tree)
+            return;
+        e.Handled = true;
+        tree.SelectedItem = node;
+        var menu = new ContextMenu();
+        foreach (var (title, run) in tool.Workspace.LibraryActions(node))
+        {
+            var item = new MenuItem { Header = title };
+            item.Click += async (_, _) => await run();
+            menu.Items.Add(item);
+        }
+        menu.Open(control);
+    }
 
     private async void OpenItemDoubleTapped(object? sender, TappedEventArgs e)
     {

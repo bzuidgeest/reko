@@ -86,7 +86,8 @@ public sealed partial class SessionManager
         Dictionary<Guid, string>? ProcedureSignatures = null,
         ProjectInputEdit[]? ProjectEdits = null,
         Dictionary<Guid, ProgramPropertyEdit>? ProgramPropertyEdits = null, Dictionary<Guid, RegisterValue[]>? ProcedureAssumptions = null,
-        StagedEdit[]? StagedEdits = null);
+        StagedEdit[]? StagedEdits = null, Reko.Core.Serialization.SignatureSettings? LibrarySettings = null,
+        LibraryScan? LibraryScan = null);
 
     private void Save(Session session)
     {
@@ -94,7 +95,7 @@ public sealed partial class SessionManager
             session.Job is null ? null : Snapshot(session.Job), session.Procedures,
             session.Outputs.Values.Select(output => new StoredOutput(output.Info, output.Text)).ToArray(),
             session.ProcedureSignatures, session.ProjectEdits,
-            session.ProgramPropertyEdits, session.ProcedureAssumptions, session.StagedEdits.ToArray());
+            session.ProgramPropertyEdits, session.ProcedureAssumptions, session.StagedEdits.ToArray(), session.LibrarySettings, session.LibraryScan);
         var directory = Path.Combine(outputDirectory, session.Info.Id.ToString("N"));
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "session.json");
@@ -134,6 +135,8 @@ public sealed partial class SessionManager
                 Procedures = state.Procedures,
                 AnalysisOptions = state.Info.AnalysisOptions,
                 ProcedureSignatures = state.ProcedureSignatures ?? [],
+                LibrarySettings = state.LibrarySettings,
+                LibraryScan = state.LibraryScan,
                 ProjectEdits = state.ProjectEdits ?? [],
                 ProgramPropertyEdits = state.ProgramPropertyEdits ?? [],
                 ProcedureAssumptions = state.ProcedureAssumptions ?? [],

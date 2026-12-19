@@ -206,6 +206,7 @@ public sealed partial class SessionManager
                     throw new RequestException("InputChanged", "The loaded project's program layout no longer matches its saved snapshot.");
                 programs = session.Info.Programs.ToArray();
             }
+            if (session.LibrarySettings is not null) project.Signatures = session.LibrarySettings;
             session.Listener.BindProject(project, programs);
             var hashes = new Dictionary<string, string>(comparer) { [session.Request.Path] = rootHash };
             foreach (var (program, index) in project.Programs.Select((program, index) => (program, index)))
@@ -341,7 +342,7 @@ public sealed partial class SessionManager
         var engine = EnsureEngine(session);
         if (session.Analyzed)
             return engine;
-        engine.ScanPrograms();
+        ScanWithLibraries(session, engine);
         ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Scanned);
         engine.AnalyzeDataFlow();
         ReplayEdits(session, id => FindProgram(session, engine, id), engine, AnalysisStage.Analyzed);
@@ -358,10 +359,10 @@ public sealed partial class SessionManager
             if (!program.Procedures.TryGetValue(address, out var procedure))
                 throw new RequestException("InputChanged", $"Saved procedure {info.Address} is no longer present.");
             procedure.Name = info.Name;
-            var userProcedure = program.EnsureUserProcedure(address, info.Name);
-            userProcedure.Name = info.Name;
+            // Cached automatic names are not user edits. Persisting them as user
+            // procedures would prevent a later library scan from renaming them.
             if (session.ProcedureSignatures.TryGetValue(info.Id, out var signature))
-                ApplySignature(program, procedure, userProcedure, signature);
+                ApplySignature(program, procedure, program.EnsureUserProcedure(address, info.Name), signature);
         }
         session.Scanned = session.Flowed = session.Analyzed = true;
         return engine;
@@ -388,7 +389,7 @@ public sealed partial class SessionManager
         if (!session.Scanned)
         {
             engine.ExtractResources();
-            engine.ScanPrograms();
+            ScanWithLibraries(session, engine);
             if (session.Listener.HasErrors)
                 throw new RequestException("AnalysisFailed", "Rebuilding the saved scan failed. Cached results remain available.");
             ApplyAssumptions(session, engine);
