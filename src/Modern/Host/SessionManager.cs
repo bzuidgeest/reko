@@ -396,8 +396,7 @@ public sealed partial class SessionManager : IAsyncDisposable
             if (job.Target == AnalysisStage.Completed)
             {
                 operations.Add(("Reconstructing types", engine.ReconstructTypes));
-                operations.Add(("Structuring code", engine.StructureProgram));
-                operations.Add(("Writing output", engine.WriteDecompilerProducts));
+                operations.Add(("Structuring code and writing output", engine.StructureProgram));
             }
             foreach (var (name, operation) in operations)
             {

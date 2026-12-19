@@ -243,7 +243,6 @@ namespace Reko.CmdLine
                     decompiler.AnalyzeDataFlow();
                     decompiler.ReconstructTypes();
                     decompiler.StructureProgram();
-                    decompiler.WriteDecompilerProducts();
                 }
             }
             catch (Exception ex)
@@ -311,7 +310,6 @@ namespace Reko.CmdLine
                     decompiler.AnalyzeDataFlow();
                     decompiler.ReconstructTypes();
                     decompiler.StructureProgram();
-                    decompiler.WriteDecompilerProducts();
                 }
             }
             catch (Exception ex)
@@ -455,7 +453,6 @@ namespace Reko.CmdLine
                     decompiler.AnalyzeDataFlow();
                     decompiler.ReconstructTypes();
                     decompiler.StructureProgram();
-                    decompiler.WriteDecompilerProducts();
                 }
             }
             catch (Exception ex)

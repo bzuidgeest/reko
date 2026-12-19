@@ -44,6 +44,7 @@ namespace Reko.Core.Output
         private Queue<StructureField> queue;
         private StructureType globals;
         private EndianImageReader rdr;
+        private ArrayType? globalArray;
         private int recursionGuard;     //$REVIEW: remove this once deep recursion bugs have been flushed out.
 
         /// <summary>
@@ -120,6 +121,7 @@ namespace Reko.Core.Output
                     {
                         formatter.Write("// {0}", addr);
                     }
+                    globalArray = field.DataType.ResolveAs<ArrayType>();
                     field.DataType.Accept(this);
                 }
             }
@@ -165,6 +167,7 @@ namespace Reko.Core.Output
                     {
                         formatter.Write("// {0}", address);
                     }
+                    globalArray = dataType.ResolveAs<ArrayType>();
                     dataType.Accept(this);
                 }
             }
@@ -208,16 +211,49 @@ namespace Reko.Core.Output
             };
         }
 
+        private int EstimateArrayLength(ArrayType array)
+        {
+            var dc = services.RequireService<IEventListener>();
+            var address = rdr.Address;
+            var location = dc.CreateAddressNavigator(program, address);
+            int width = (int) array.ElementType.Size;
+            if (array != globalArray || !program.ArrayWindows.TryGetValue((address, width), out var window))
+            {
+                dc.Warn(location, "Array length unknown. No bounded references identified for this array.");
+                return 0;
+            }
+
+            var range = $"Possible array indices {window.Low}–{window.High} (element size {width} B).";
+            if (window.Table is Address table)
+            {
+                var distance = table - address;
+                var extent = (window.High + 1L) * width;
+                // Only emit a full initializer when a separate object corroborates
+                // the end. Never propagate the estimate back into the type store.
+                if (window.Prefix == window.High + 1 && distance == extent &&
+                    array.ElementType.ResolveAs<PrimitiveType>() is { IsIntegral: true } &&
+                    rdr.IsValidOffset(rdr.Offset + extent - 1))
+                {
+                    dc.Info(location, $"{range} Estimated length {window.High + 1} based on the adjacent jump table at {table}.");
+                    if (showAddressInComment)
+                        formatter.Write(" (estimated length {0} from references and adjacent jump table)", window.High + 1);
+                    else
+                        formatter.Write("/* estimated length {0} from references and adjacent jump table */", window.High + 1);
+                    return window.High + 1;
+                }
+                if (distance > extent && distance % width == 0)
+                    range += $" Up to {distance / width} elements fit before the jump table at {table}.";
+                else if (distance < extent)
+                    range += $" The range overlaps the jump table at {table}.";
+            }
+            dc.Warn(location, $"{range} Exact length unknown. Verify the array boundary.");
+            return 0;
+        }
+
         /// <inheritdoc/>
         public bool VisitArray(ArrayType at)
         {
-            if (at.Length == 0)
-            {
-                var dc = services.RequireService<IEventListener>();
-                dc.Warn(
-                    dc.CreateAddressNavigator(program, rdr.Address),
-                    "Expected sizes of arrays to have been determined by now");
-            }
+            int length = at.Length == 0 ? EstimateArrayLength(at) : at.Length;
             var fmt = codeFormatter.InnerFormatter;
             fmt.Terminate();
             fmt.Indent();
@@ -226,7 +262,7 @@ namespace Reko.Core.Output
             fmt.Indentation += fmt.TabSize;
 
             bool ok = true;
-            for (int i = 0; i < at.Length; ++i)
+            for (int i = 0; i < length; ++i)
             {
                 fmt.Indent();
                 ok = at.ElementType.Accept(this);

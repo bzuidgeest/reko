@@ -96,9 +96,34 @@ namespace Reko.Scanning
             var result = ReadTable(program, arch, site, table, entry, n, size);
             if (result is null)
                 return null;
+            // A dispatch alone proves nothing about the search keys. Require a
+            // real load through this cursor, in the same address space, before
+            // using the jump vector as evidence for the end of the key range.
+            if ((ulong) displacement >= size && ReadsKeys(header, cursor, entry, site))
+                program.RecordArrayAccess(site.NewOffset(first), (int) entry.Size, 0, n - 1, table);
             result.Index = new ExpressionEmitter().ISub(count, counter);
             result.GuardInstrAddress = header.Statements[^1].Address;
             return result;
+        }
+
+        private static bool ReadsKeys(Block header, Identifier cursor, PrimitiveType entry, Address site)
+        {
+            foreach (var statement in header.Statements)
+            {
+                if (statement.Instruction is not Assignment { Src: MemoryAccess load } ||
+                    load.DataType.Size != entry.Size)
+                    continue;
+                if (site.Selector is ushort cs)
+                {
+                    if (load.EffectiveAddress is SegmentedPointer
+                        { BasePointer: Constant { IsValid: true } selector, Offset: var offset } &&
+                        selector.ToUInt64() == cs && offset == cursor)
+                        return true;
+                }
+                else if (load.EffectiveAddress == cursor)
+                    return true;
+            }
+            return false;
         }
 
         // Validate the entire vector before publishing any accesses or CFG edges.

@@ -420,6 +420,33 @@ namespace Reko.Core
         /// </summary>
         public Dictionary<Identifier, LinearInductionVariable> InductionVariables { get; private set; }
 
+        // A window describes possible accesses, never the declared array length.
+        // Keep different views of the same storage separate by element width.
+        internal readonly Dictionary<(Address Base, int Width), (int Low, int High, Address? Table, int Prefix)> ArrayWindows = new();
+
+        /// <summary>
+        /// Combine inclusive index ranges from references to a common global base.
+        /// An independently validated following jump table is a candidate boundary.
+        /// </summary>
+        public void RecordArrayAccess(Address address, int width, int low, int high, Address? followingTable = null)
+        {
+            if (width <= 0 || low < 0 || high < low || high == int.MaxValue)
+                return;
+            // The envelope can contain holes. Retain the longest independently
+            // supported prefix so a distant reference cannot fill them in.
+            int prefix = low == 0 ? high + 1 : 0;
+            var key = (address, width);
+            if (ArrayWindows.TryGetValue(key, out var previous))
+            {
+                prefix = Math.Max(prefix, previous.Prefix);
+                low = Math.Min(low, previous.Low);
+                high = Math.Max(high, previous.High);
+                if (previous.Table is Address table && (followingTable is null || table < followingTable.Value))
+                    followingTable = table;
+            }
+            ArrayWindows[key] = (low, high, followingTable, prefix);
+        }
+
         /// <summary>
         /// The program's decompiled procedures, ordereds by address.
         /// </summary>
@@ -963,6 +990,7 @@ namespace Reko.Core
         public void Reset()
         {
             Procedures.Clear();
+            ArrayWindows.Clear();
             globals = null!;
             TypeFactory = new TypeFactory();
             TypeStore.Clear();

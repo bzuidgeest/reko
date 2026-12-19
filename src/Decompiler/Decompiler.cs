@@ -139,7 +139,6 @@ namespace Reko
                 AnalyzeDataFlow();
                 ReconstructTypes();
                 StructureProgram();
-                WriteDecompilerProducts();
             }
             catch (Exception ex)
             {

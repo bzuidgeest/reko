@@ -24,6 +24,8 @@ using Reko.Arch.X86.Assembler;
 using Reko.Core;
 using Reko.Core.Code;
 using Reko.Core.Loading;
+using Reko.Core.Output;
+using Reko.Core.Types;
 using Reko.Core.Services;
 using Reko.Environments.Msdos;
 using Reko.Scanning;
@@ -119,6 +121,49 @@ namespace Reko.UnitTests.Decompiler.Scanning
             0x17, 0, 0x18, 0, 0x17, 0, 0x19, 0
         ];
 
+        private string RenderKeys(Address address, PrimitiveType element, out string diagnostic)
+        {
+            var listener = new FakeDecompilerEventListener();
+            sc.AddService<IEventListener>(listener);
+            var text = new StringWriter();
+            var array = new ArrayType(element, 0);
+            new GlobalDataWriter(program, new TextFormatter(text), false, true, sc)
+                .WriteGlobalVariable(address, array, "keys");
+            Assert.That(array.Length, Is.Zero);
+            diagnostic = listener.LastDiagnostic;
+            return text.ToString();
+        }
+
+        [Test]
+        public void CountedSearch_PartialScanDoesNotSizeArray()
+        {
+            BuildTest16(m => m.Db(CountedSearch16()));
+            var output = RenderKeys(Address.SegPtr(0x0C00, 0x20), PrimitiveType.UInt16, out var diagnostic);
+            Assert.That(diagnostic, Does.Contain("indices 0–2").And.Contain("Up to 4 elements"));
+            Assert.That(output, Does.Not.Contain("estimated length"));
+        }
+
+        [Test]
+        public void CountedSearch_AdjacentVectorCorroboratesKeyExtent()
+        {
+            var bytes = CountedSearch16();
+            bytes[1] = 4;
+            BuildTest16(m => m.Db(bytes));
+            var output = RenderKeys(Address.SegPtr(0x0C00, 0x20), PrimitiveType.UInt16, out var diagnostic);
+            Assert.That(diagnostic, Does.Contain("Estimated length 4").And.Contain("0C00:0028"));
+            Assert.That(output, Does.Contain("0x07,").And.Not.Contain("0x17,"));
+        }
+
+        [Test]
+        public void CountedSearch_DifferentSegmentLoadDoesNotIdentifyKeys()
+        {
+            var bytes = CountedSearch16();
+            bytes[6] = 0x26; // mov ax,es:[bx], dispatch still uses cs:[bx+8]
+            BuildTest16(m => m.Db(bytes));
+            RenderKeys(Address.SegPtr(0x0C00, 0x20), PrimitiveType.UInt16, out var diagnostic);
+            Assert.That(diagnostic, Does.Contain("No bounded references"));
+        }
+
         [Test]
         public void CountedSearch_RecoversOnlyReachableSlotsInOrder()
         {
@@ -152,6 +197,8 @@ namespace Reko.UnitTests.Decompiler.Scanning
             var proc = program.Procedures.Values[0];
             var sw = proc.Statements.Select(s => s.Instruction).OfType<SwitchInstruction>().Single();
             Assert.That(sw.Targets.Select(b => b.Address.Offset), Is.EqualTo(new[] { 0x0010001A, 0x00100019 }));
+            RenderKeys(Address.Ptr32(0x00100030), PrimitiveType.UInt32, out var diagnostic);
+            Assert.That(diagnostic, Does.Contain("indices 0–1").And.Contain("Up to 3 elements"));
         }
 
         [Test]

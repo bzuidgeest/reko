@@ -69,7 +69,7 @@ public interface IDecompiler
 
     /// <summary>
     /// Rewrites the mid-level RTL of all procedures in the <see cref="Project"/>
-    /// to high-level language, using structured programming constructs.
+    /// to high-level language, using structured programming constructs, and writes the decompiled output.
     /// </summary>
     void StructureProgram();
 

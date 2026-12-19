@@ -6930,6 +6930,7 @@ Reko.Core.Program.ImageSymbols.get -> System.Collections.Generic.SortedList<Reko
 Reko.Core.Program.ImportReferences.get -> System.Collections.Generic.Dictionary<Reko.Core.Address!, Reko.Core.ImportReference!>!
 Reko.Core.Program.IncludeDirectory.get -> string!
 Reko.Core.Program.IncludeDirectory.set -> void
+Reko.Core.Program.RecordArrayAccess(Reko.Core.Address address, int width, int low, int high, Reko.Core.Address? followingTable = null) -> void
 Reko.Core.Program.InductionVariables.get -> System.Collections.Generic.Dictionary<Reko.Core.Expressions.Identifier!, Reko.Core.LinearInductionVariable!>!
 Reko.Core.Program.InterceptedCalls.get -> System.Collections.Generic.Dictionary<Reko.Core.Address!, Reko.Core.ExternalProcedure!>!
 Reko.Core.Program.Intrinsics.get -> System.Collections.Generic.Dictionary<string!, System.Collections.Generic.Dictionary<Reko.Core.Types.FunctionType!, Reko.Core.IntrinsicProcedure!>!>!

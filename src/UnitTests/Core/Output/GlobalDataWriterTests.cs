@@ -21,6 +21,8 @@
 using NUnit.Framework;
 using Reko.Core;
 using Reko.Core.Expressions;
+using Reko.Core.Analysis;
+using Reko.Typing;
 using Reko.Core.Output;
 using Reko.Core.Services;
 using Reko.Core.Types;
@@ -147,6 +149,54 @@ namespace Reko.UnitTests.Core.Output
 @"real32 g_r1000 = -4.0F; // 00001000
 char g_b1004 = 'H'; // 00001004
 ");
+        }
+
+        [Test]
+        public void GdwCombineBoundedReferencesAtSameBaseAndWidth()
+        {
+            Given_Memory(0x1000);
+            Given_Globals();
+            var address = Address.Ptr32(0x1000);
+            var m = new ExpressionEmitter();
+            void Collect(Expression index, int width, Address start)
+            {
+                var store = new TypeStore();
+                var factory = new TypeFactory();
+                var acc = m.ARef(width == 2 ? PrimitiveType.UInt16 : PrimitiveType.UInt32,
+                    start, m.IMul(index, width));
+                acc.Accept(new EquivalenceClassBuilder(factory, store, new FakeDecompilerEventListener()));
+                acc.Accept(new ExpressionTypeAscender(program, store, factory));
+            }
+
+            var i = Identifier.CreateTemporary("i", PrimitiveType.Word32);
+            program.InductionVariables[i] = new LinearInductionVariable(
+                m.Word32(2), m.Word32(1), m.Word32(6), false);
+            Collect(i, 2, address);
+            Collect(m.Word32(8), 2, address);
+            Collect(m.Word32(30), 4, address);
+            Collect(m.Word32(40), 2, address + 2);
+            Collect(m.Word32(0x80000000), 2, address);
+            var writer = new GlobalDataWriter(program, new TextFormatter(new StringWriter()), false, false, sc);
+            writer.WriteGlobalVariable(address, new ArrayType(PrimitiveType.UInt16, 0), "keys");
+            var listener = (FakeDecompilerEventListener) sc.GetService(typeof(IEventListener));
+            Assert.That(listener.LastDiagnostic, Does.Contain("indices 2–8").And.Contain("Exact length unknown"));
+        }
+
+        [TestCase(6, "Exact length unknown")]
+        [TestCase(8, "overlaps the jump table")]
+        public void GdwSparseOrConflictingReferencePreventsEstimate(int index, string expected)
+        {
+            Given_Memory(0x1000);
+            Given_Globals();
+            var address = Address.Ptr32(0x1000);
+            program.RecordArrayAccess(address, 2, 0, 3, address + 14);
+            program.RecordArrayAccess(address, 2, index, index);
+            var text = new StringWriter();
+            new GlobalDataWriter(program, new TextFormatter(text), false, false, sc)
+                .WriteGlobalVariable(address, new ArrayType(PrimitiveType.UInt16, 0), "keys");
+            var listener = (FakeDecompilerEventListener) sc.GetService(typeof(IEventListener));
+            Assert.That(listener.LastDiagnostic, Does.Contain(expected));
+            Assert.That(text.ToString(), Does.Not.Contain("estimated length"));
         }
 
         [Test]
