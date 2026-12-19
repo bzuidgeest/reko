@@ -7,16 +7,20 @@ l0C00_0000:
 	dx_15 = 0<16>
 	cx_18 = 4<16>
 	di_21 = 4<16>
+	v18 = si
 	// succ:  l0C00_0008
 l0C00_0008:
-	si = si + 2<i16>
-	dx_15 = dx_15 + Mem0[ds:si:word16]
+	si_11 = v18
+	si_14 = si_11 + 2<i16>
+	dx_15 = dx_15 + Mem0[ds:si_11:word16]
 	cx_18 = cx_18 - 1<16>
+	v18 = si_14
 	branch cx_18 != 0<16> l0C00_0008
 	// succ:  l0C00_000D l0C00_0008
 l0C00_000D:
 	cx_18 = 4<16>
 	di_21 = di_21 - 1<16>
+	v18 = si_14
 	branch di_21 != 0<16> l0C00_0008
 	// succ:  l0C00_0013 l0C00_0008
 l0C00_0013:

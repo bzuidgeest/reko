@@ -18,6 +18,7 @@
  */
 #endregion
 
+using Reko.Analysis;
 using Reko.Core;
 using Reko.Core.Code;
 using Reko.Core.Diagnostics;
@@ -224,7 +225,10 @@ namespace Reko.Typing
 		{
 			a.Src.Accept(this);
 			a.Dst.Accept(this);
-			store.MergeClasses(store.GetTypeVariable(a.Dst), store.GetTypeVariable(a.Src));
+            // A phi input contributes a possible type to the result. Equating
+            // them here would also propagate every other alternative backwards.
+            if (a is not PhiInputAssignment)
+                store.MergeClasses(store.GetTypeVariable(a.Dst), store.GetTypeVariable(a.Src));
 		}
 
         /// <inheritdoc/>

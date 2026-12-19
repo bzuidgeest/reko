@@ -64,15 +64,18 @@ fn0C00_002F_entry:
 	// succ:  l0C00_002F
 l0C00_002F:
 	ds_37 = SLICE(ptrArg02, selector, 16) (alias)
-	si_18 = SLICE(ptrArg02, word16, 0) (alias)
+	si_38 = SLICE(ptrArg02, word16, 0) (alias)
 	cx_13 = 0<16>
+	v22 = si_38
 	// succ:  l0C00_0038
 l0C00_0038:
-	si_18 = si_18 + 1<i16>
+	si_18 = v22
+	si_21 = si_18 + 1<i16>
 	branch Mem11[ds_37:si_18:byte] == 0<8> l0C00_0041
 	// succ:  l0C00_003D l0C00_0041
 l0C00_003D:
 	cx_13 = cx_13 + 1<16>
+	v22 = si_21
 	goto l0C00_0038
 	// succ:  l0C00_0038
 l0C00_0041:

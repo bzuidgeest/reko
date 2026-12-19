@@ -95,10 +95,10 @@ l0C00_000B:
 l0C00_0011:
 	branch ax_9 != 0xD<16> l0C00_001A
 	// liveOut: si si_10 Mem14 ds di
-	// liveIn: si Mem14 ds di
+	// liveIn: si si_10 Mem14 ds di
 l0C00_0016:
 	Mem23[ds:0x302<16>:word16] = Mem14[ds:0x302<16>:word16] + 1<16>
-	// liveOut: si Mem23 ds di
+	// liveOut: si si_10 Mem23 ds di
 	// liveIn: si ds di
 l0C00_001A:
 	Mem8 = PHI((Mem0, l0C00_0000), (Mem14, l0C00_0011), (Mem23, l0C00_0016))

@@ -2,7 +2,7 @@
 // Return size: 0
 void fn0C00_0000(word16 si, word16 di, selector ds)
 fn0C00_0000_entry:
-	si_10 = si
+	v18 = si
 	goto l0C00_001A
 	// succ:  l0C00_001A
 l0C00_0000:
@@ -15,14 +15,17 @@ l0C00_000B:
 	goto l0C00_0024
 	// succ:  l0C00_0024
 l0C00_0011:
+	v18 = si_10
 	branch ax_9 != 0xD<16> l0C00_001A
 	// succ:  l0C00_0016 l0C00_001A
 l0C00_0016:
 	Mem23[ds:0x302<16>:word16] = Mem14[ds:0x302<16>:word16] + 1<16>
+	v18 = si_10
 	// succ:  l0C00_001A
 l0C00_001A:
-	ax_9 = Mem8[ds:si_10:word16]
-	si_10 = si_10 + 2<i16>
+	si_7 = v18
+	ax_9 = Mem8[ds:si_7:word16]
+	si_10 = si_7 + 2<i16>
 	branch ax_9 != 0x20<16> l0C00_0005
 	// succ:  l0C00_0020 l0C00_0005
 l0C00_0020:
@@ -36,12 +39,14 @@ fn0C00_0000_exit:
 
 void fn0C00_0000(word16 si, word16 di, selector ds)
 {
-	word16 si_10 = si;
+	word16 v18 = si;
+	word16 si_10;
 	word16 ax_25;
 	while (true)
 	{
-		word16 ax_9 = Mem8[ds:si_10:word16];
-		si_10 += 2<i16>;
+		word16 si_7 = v18;
+		word16 ax_9 = Mem8[ds:si_7:word16];
+		si_10 = si_7 + 2<i16>;
 		if (ax_9 == 0x20<16>)
 			break;
 		Mem14[ds:di:word16] = ax_9;
@@ -50,8 +55,12 @@ void fn0C00_0000(word16 si, word16 di, selector ds)
 			ax_25 = 0xFFFF<16>;
 			goto l0C00_0024;
 		}
+		v18 = si_10;
 		if (ax_9 == 0xD<16>)
+		{
 			Mem23[ds:0x302<16>:word16] = Mem14[ds:0x302<16>:word16] + 1<16>;
+			v18 = si_10;
+		}
 	}
 	ax_25 = si_10 - si;
 l0C00_0024:

@@ -110,8 +110,12 @@ namespace Reko.Analysis
 					PhiFunction? phi = GetPhiFunction(s);
 					if (phi is not null)
 					{
-                        var p = phi.Arguments.First(e => e.Value == v.Identifier).Block;
-						LiveOutAtBlock(p, v);
+                        // A single phi can read the same value on several incoming edges.
+                        foreach (var arg in phi.Arguments)
+                        {
+                            if (arg.Value == v.Identifier)
+                                LiveOutAtBlock(arg.Block, v);
+                        }
 					}
 					else
 					{

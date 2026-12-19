@@ -33,18 +33,24 @@ fn0C00_0026_entry:
 	// succ:  l0C00_0026
 l0C00_0026:
 	cx_16 = Mem0[ds:0x400<16>:word16]
-	di_12 = Mem0[ds:0x402<16>:word16]
+	di_8 = Mem0[ds:0x402<16>:word16]
+	v15 = di_8
 	// succ:  l0C00_0030
 l0C00_0030:
+	di_12 = v15
+	v16 = di_12
 	branch cx_16 == 0<16> l0C00_0032
 	// succ:  l0C00_0030_1 l0C00_0032
 l0C00_0030_1:
-	di_12 = di_12 + 1<i16>
+	di_15 = di_12 + 1<i16>
 	cx_16 = cx_16 - 1<16>
+	v15 = di_15
+	v16 = di_15
 	branch Mem0[es:di_12:byte] != 0<8> l0C00_0030
 	// succ:  l0C00_0032 l0C00_0030
 l0C00_0032:
-	Mem21[ds:0x404<16>:word16] = di_12
+	di_18 = v16
+	Mem21[ds:0x404<16>:word16] = di_18
 	return
 	// succ:  fn0C00_0026_exit
 fn0C00_0026_exit:

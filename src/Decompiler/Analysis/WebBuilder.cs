@@ -116,16 +116,16 @@ public class WebBuilder
 		{
             try
             {
-                new LiveCopyInserter(ssa).Transform();
+                var liveness = new SsaLivenessAnalysis(ssa);
+                var copies = new List<Statement>();
                 BuildWebOf();
 
                 foreach (SsaIdentifier id in ssaIds)
                 {
-                    if (id.DefStatement is not null && id.Identifier.Storage is not MemoryStorage)
-                        VisitStatement(id.DefStatement);
+                    if (id.DefStatement?.Instruction is PhiAssignment phi &&
+                        id.Identifier.Storage is not MemoryStorage && !TryCoalesce(phi, liveness))
+                        copies.Add(id.DefStatement);
                 }
-
-                // InsertDeclarations();
 
                 var replacer = new WebReplacer(this);
                 foreach (Block bl in ssa.Procedure.ControlGraph.Blocks)
@@ -140,6 +140,11 @@ public class WebBuilder
                         }
                     }
                 }
+
+                // Insert copies only after all SSA uses have been renamed. The
+                // fresh temporaries are outside the SSA identifier collection.
+                foreach (var stm in copies)
+                    LowerPhi(stm);
 
                 foreach (Web w in webs)
                 {
@@ -158,45 +163,67 @@ public class WebBuilder
             }
 		}
 
-		private void Merge(Web a, Web b)
-		{
-			var c = new Web();
-			foreach (SsaIdentifier sid in a.Members)
-			{
-				c.Add(sid);
-				webOf[sid.Identifier] = c;
-				foreach (Statement u in a.Uses)
-					if (!c.Uses.Contains(u))
-						c.Uses.Add(u);
-			}
-			foreach (SsaIdentifier sid in b.Members)
-			{
-				c.Add(sid);
-				webOf[sid.Identifier] = c;
-				foreach (Statement u in b.Uses)
-					if (!c.Uses.Contains(u))
-						c.Uses.Add(u);
-			}
-			webs.Remove(a);
-			webs.Remove(b);
-			webs.Add(c);
-		}
-
-		public void VisitPhiAssignment(PhiAssignment p)
-		{
-			Identifier idDst = p.Dst;
-			PhiFunction phi = p.Src;
-			foreach (var de in phi.Arguments)
-			{
-                if (de.Value is Identifier id && id != idDst)
-                    Merge(webOf[idDst], webOf[id]);
+        private static bool Interfere(Web left, Web right, SsaLivenessAnalysis liveness)
+        {
+            foreach (var a in left.Members)
+            {
+                foreach (var b in right.Members)
+                {
+                    if ((a.DefStatement is not null && liveness.IsLiveOut(b.Identifier, a.DefStatement)) ||
+                        (b.DefStatement is not null && liveness.IsLiveOut(a.Identifier, b.DefStatement)))
+                        return true;
+                }
             }
-		}
+            return false;
+        }
 
-		public void VisitStatement(Statement stm)
-		{
-            if (stm.Instruction is PhiAssignment phi)
-                VisitPhiAssignment(phi);
+        private bool TryCoalesce(PhiAssignment phi, SsaLivenessAnalysis liveness)
+        {
+            // A phi joins values from different edges, but those values can
+            // also coexist earlier in the procedure. Check every pair of
+            // existing webs before committing any of this phi's merges.
+            var candidates = new List<Web> { webOf[phi.Dst] };
+            foreach (var arg in phi.Src.Arguments)
+            {
+                if (arg.Value is not Identifier id)
+                    return false;
+                var next = webOf[id];
+                if (candidates.Contains(next))
+                    continue;
+                if (candidates.Any(prior => Interfere(prior, next, liveness)))
+                    return false;
+                candidates.Add(next);
+            }
+
+            var destination = candidates[0];
+            for (int i = 1; i < candidates.Count; ++i)
+            {
+                foreach (var member in candidates[i].Members)
+                {
+                    destination.Add(member);
+                    webOf[member.Identifier] = destination;
+                }
+                webs.Remove(candidates[i]);
+            }
+            return true;
+        }
+
+        private void LowerPhi(Statement stm)
+        {
+            var phi = (PhiAssignment) stm.Instruction;
+            var temp = ssa.Procedure.Frame.CreateTemporary(phi.Dst.DataType);
+            // Capture inputs before each terminator. Only the join reads the
+            // private temporary, so other successors retain their live values.
+            // Separate temporaries also preserve parallel copies on back edges.
+            var seen = new HashSet<Block>();
+            foreach (var arg in phi.Src.Arguments)
+            {
+                var pred = arg.Block;
+                if (seen.Add(pred))
+                    pred.Statements.Insert(LiveCopyInserter.IndexOfInsertedCopy(pred),
+                        pred.Address, new PhiInputAssignment(temp, arg.Value));
+            }
+            stm.Instruction = new Assignment(phi.Dst, temp);
         }
 
 		public Web WebOf(Identifier id)
@@ -270,3 +297,7 @@ public class WebBuilder
         }
 	}
 }
+
+// Incoming values can have different types. Preserve this distinction until
+// type collection has propagated each source type into the join.
+internal sealed class PhiInputAssignment(Identifier dst, Expression src) : Assignment(dst, src);
