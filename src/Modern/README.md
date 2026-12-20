@@ -597,6 +597,18 @@ The host restores project-backed sessions only. It skips entries without a
 project path and leaves their files untouched. Startup does not recreate
 generated files from cached results.
 
+After you choose a project, Avalonia shows the workspace while it loads
+project details and saved tabs. After a host restart the project tree uses
+the loaded memory map and saved procedure addresses. It defers counting
+inferred globals until you expand a segment. A segment can therefore show
+an expansion arrow until Reko checks whether it has children.
+
+The first request for exact segment counts, a code view or another view
+that needs analysis can take longer while the host rebuilds the saved
+analysis stage. Restoring such a tab can also trigger this work. Other
+clients on that host reuse the rebuilt analysis for the same session.
+The MCP segment list continues to request exact counts.
+
 Input binaries are **referenced, not copied**. Their SHA-256 fingerprints,
 including explicit project metadata and script inputs, are checked when a
 restored session needs its engine reconstructed. Cached results remain readable

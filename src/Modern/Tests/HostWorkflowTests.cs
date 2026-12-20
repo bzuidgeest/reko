@@ -1072,6 +1072,42 @@ public sealed partial class HostWorkflowTests
 
     [TestCase(false)]
     [TestCase(true)]
+    public async Task RestoredTreeDefersAnalysisUntilExactSegmentCountsAreRequested(bool scanOnly)
+    {
+        var store = Path.Combine(directory, $"segment-preview-{Guid.NewGuid():N}");
+        SessionInfo session;
+        await using (var first = new SessionManager(runtime!, store))
+        {
+            session = await first.OpenAsync(binary);
+            var job = scanOnly ? first.StartScan(session.Id) : first.Start(session.Id);
+            while (first.GetJob(job.Id).State is JobState.Queued or JobState.Running) await Task.Delay(10);
+            Assert.That(first.GetJob(job.Id).State, Is.EqualTo(JobState.Completed));
+            session = first.GetSession(session.Id);
+        }
+
+        await using var restored = new SessionManager(runtime!, store);
+        var id = session.Programs.Single().Id;
+        var request = new ProgramRequest(session.Id, id, DeferAnalysis: true);
+        var preview = await restored.GetSegmentsAsync(request);
+        Assert.That(preview.Sum(s => s.ProcedureCount), Is.Positive);
+        Assert.That(preview.All(s => s.GlobalsDeferred), Is.True);
+        Assert.That(await restored.GetSegmentsAsync(request), Is.EqualTo(preview), "A second client should still see a cold engine.");
+        var exact = await restored.GetSegmentsAsync(new(session.Id, id));
+        Assert.That(exact.All(s => !s.GlobalsDeferred), Is.True);
+        Assert.That(await restored.GetSegmentsAsync(request), Is.EqualTo(exact));
+        Assert.That(preview.Select(s => (s.Region, s.ProcedureCount)), Is.EqualTo(exact.Select(s => (s.Region, s.ProcedureCount))));
+        foreach (var segment in exact)
+        {
+            var procedures = await restored.GetSegmentProceduresAsync(new(session.Id, id, segment.Region.Address));
+            var globals = await restored.GetGlobalsAsync(new(session.Id, id, segment.Region.Address));
+            Assert.That(segment.ProcedureCount, Is.EqualTo(procedures.Total));
+            Assert.That(segment.GlobalCount, Is.EqualTo(globals.Total));
+        }
+        Assert.That(restored.GetSession(session.Id).Revision, Is.EqualTo(session.Revision));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
     public async Task PersistedSessionsRestoreEditsAndGuardReferencedInputs(bool changeInput)
     {
         var store = Path.Combine(directory, $"persistent-{Guid.NewGuid():N}");

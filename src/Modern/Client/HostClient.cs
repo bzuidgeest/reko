@@ -248,9 +248,9 @@ public sealed class HostClient
         CallAsync<OutputChunk>("outputs.read", new OutputRequest(sessionId, outputId, offset, count), token);
 
     public async IAsyncEnumerable<HostStateUpdate> WatchStateAsync(
-        [EnumeratorCancellation] CancellationToken cancellation = default)
+        [EnumeratorCancellation] CancellationToken cancellation = default, StateSnapshot? initial = null)
     {
-        StateSnapshot? state = null;
+        StateSnapshot? state = initial;
         var delay = 250;
         while (!cancellation.IsCancellationRequested)
         {

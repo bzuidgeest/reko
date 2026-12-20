@@ -83,10 +83,16 @@ public sealed partial class SessionManager
         var overlay = new Dictionary<string, byte[]>(overrides ?? new Dictionary<string, byte[]>(), comparer);
         string Hash(string path) => overlay.TryGetValue(path, out var bytes)
             ? Convert.ToHexString(SHA256.HashData(bytes)) : HashInput(path);
+        string? expectedRootHash = null;
         if (!session.IsCandidate)
         {
             foreach (var (path, hash) in session.InputHashes)
             {
+                if (comparer.Equals(path, session.Request.Path) && File.Exists(path))
+                {
+                    expectedRootHash = hash;
+                    continue;
+                }
                 if (!File.Exists(path) || HashInput(path) != hash)
                     throw new RequestException("InputChanged", $"Referenced input is missing or has changed: {path}. Cached results remain available; reopen the input for new analysis.");
             }
@@ -97,7 +103,12 @@ public sealed partial class SessionManager
         {
             var rootBytes = File.ReadAllBytes(session.Request.Path);
             var rootHash = Convert.ToHexString(SHA256.HashData(rootBytes));
+            if (expectedRootHash is not null && rootHash != expectedRootHash)
+                throw new RequestException("InputChanged", $"Referenced input is missing or has changed: {session.Request.Path}. Cached results remain available; reopen the input for new analysis.");
+            // Load the bytes we just verified. Keep the final on-disk check for
+            // concurrent writes, even when the binary is also the root input.
             var loaderOverlay = new Dictionary<string, byte[]>(overlay, comparer);
+            loaderOverlay.TryAdd(session.Request.Path, rootBytes);
             var isProjectFile = session.Request.Raw is null && session.Request.AssemblerArchitecture is null
                 && TryReadProject(rootBytes, out _);
             if (isProjectFile && session.ProjectEdits.Length > 0)
@@ -214,7 +225,8 @@ public sealed partial class SessionManager
                 if (session.ProgramPropertyEdits.TryGetValue(programs[index].Id, out var properties))
                     ApplyProgramProperties(services, loader, project, program, properties);
                 var path = program.Location.FilesystemPath;
-                hashes[path] = Hash(path);
+                if (!comparer.Equals(path, session.Request.Path) || overlay.ContainsKey(path))
+                    hashes[path] = Hash(path);
                 program.User.ExtractResources = session.AnalysisOptions.ExtractResources;
             }
             ReplayEdits(session, id => project.Programs[Array.FindIndex(programs, program => program.Id == id)], null, AnalysisStage.Initial);

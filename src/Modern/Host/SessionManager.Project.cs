@@ -698,14 +698,56 @@ public sealed partial class SessionManager
     public Task<SegmentInfo[]> GetSegmentsAsync(ProgramRequest request) => OnEngine(() =>
     {
         var session = FindSession(request.SessionId);
-        var engine = EnsureCurrentStage(session);
+        // A restored session already has its procedure list. Merely drawing the
+        // tree should not replay every analysis stage to count inferred globals.
+        var stage = session.Info.AnalysisStage;
+        var deferred = request.DeferAnalysis && (stage switch
+        {
+            AnalysisStage.Completed => !session.Analyzed,
+            AnalysisStage.Analyzed => !session.Flowed,
+            AnalysisStage.Scanned => !session.Scanned,
+            _ => false
+        });
+        var engine = deferred ? EnsureEngine(session) : EnsureCurrentStage(session);
         var program = FindProgram(session, engine, request.ProgramId);
+
+        // Parse addresses once. Count by linear range so overlapping segments
+        // and real-mode aliases behave like ImageSegment.IsInRange.
+        var procedures = new List<ulong>();
+        foreach (var procedure in session.Procedures)
+            if (procedure.ProgramId == request.ProgramId && program.Architecture.TryParseAddress(procedure.Address, out var address))
+                procedures.Add(address.ToLinear());
+        procedures.Sort();
+        var globals = new List<ulong>();
+        if (!deferred && stage != AnalysisStage.Initial)
+        {
+            foreach (var item in program.ImageMap.Items.Values)
+                if (item is not ImageMapBlock && item.DataType is not UnknownType)
+                    globals.Add(item.Address.ToLinear());
+            globals.Sort();
+        }
         return program.SegmentMap.Segments.Values.Select(segment => new SegmentInfo(
             new MemoryRegionInfo(segment.Name, segment.Address.ToString(), segment.ContentSize, segment.Access.ToString(),
                 segment.MemoryArea is ByteMemoryArea ? 8 : program.Architecture.MemoryGranularity),
-            SegmentProcedures(session, program, request.ProgramId, segment).Length,
-            session.Info.AnalysisStage == AnalysisStage.Initial ? 0 : TypedGlobals(program, segment).Count())).ToArray();
+            CountInSegment(procedures, segment), CountInSegment(globals, segment), deferred)).ToArray();
     });
+
+    private static int CountInSegment(List<ulong> addresses, ImageSegment segment)
+    {
+        int LowerBound(ulong value)
+        {
+            int low = 0, high = addresses.Count;
+            while (low < high)
+            {
+                int mid = low + (high - low) / 2;
+                if (addresses[mid] < value) low = mid + 1;
+                else high = mid;
+            }
+            return low;
+        }
+        var start = segment.Address.ToLinear();
+        return LowerBound(start + segment.Size) - LowerBound(start);
+    }
 
     public Task<ProcedurePage> GetSegmentProceduresAsync(SegmentProcedureRequest request) => OnEngine(() =>
     {

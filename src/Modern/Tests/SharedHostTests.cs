@@ -221,7 +221,12 @@ public sealed partial class HostWorkflowTests
         start.Show();
         try
         {
-            start.Attach(model, window.Show);
+            bool loadingAtHandoff = false;
+            start.Attach(model, () =>
+            {
+                loadingAtHandoff = model.IsBusy && model.SelectedSession is not null;
+                window.Show();
+            });
             var open = start.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Open a binary")
                 .FindAncestorOfType<Button>()!;
             open.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -238,6 +243,8 @@ public sealed partial class HostWorkflowTests
             while (!shared.Children.OfType<Button>().Any()) await Task.Delay(10, token);
             shared.Children.OfType<Button>().Single().RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             while (!window.IsVisible) await Task.Delay(10, token);
+            Assert.That(loadingAtHandoff, Is.True);
+            while (model.IsBusy) await Task.Delay(10, token);
             Assert.That(model.SelectedSession!.Id, Is.EqualTo(project.Id));
             Assert.That(model.Sessions, Has.Count.EqualTo(1));
         }

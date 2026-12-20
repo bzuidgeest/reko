@@ -33,6 +33,7 @@ public partial class StartWindow : Window
             if (workspace is null) return;
             workspace.AvailableProjects.CollectionChanged -= ProjectsChanged;
             workspace.PropertyChanged -= StateChanged;
+            workspace.ProjectActivated -= EnterProject;
             enter = null;
         };
     }
@@ -43,8 +44,15 @@ public partial class StartWindow : Window
         enter = showWorkspace;
         model.AvailableProjects.CollectionChanged += ProjectsChanged;
         model.PropertyChanged += StateChanged;
+        model.ProjectActivated += EnterProject;
         RefreshLists();
         UpdateState();
+    }
+
+    // Let the workspace paint while project details and saved tabs load.
+    private void EnterProject()
+    {
+        if (opening) enter?.Invoke();
     }
 
     private void StateChanged(object? sender, PropertyChangedEventArgs e)
@@ -153,7 +161,6 @@ public partial class StartWindow : Window
         try
         {
             await open();
-            if (workspace.SelectedSession is not null) enter?.Invoke();
         }
         catch (Exception ex) { workspace.ReportWorkspaceError(ex); }
         finally

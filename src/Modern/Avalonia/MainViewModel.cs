@@ -462,14 +462,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Status = IsSharedHost ? "Connected. Choose a project or open a file."
             : "Connected to the Reko host.";
         if (!IsSharedHost) await RestoreSavedLayoutAsync();
-        watching ??= WatchAsync();
+        watching ??= WatchAsync(state);
     });
 
-    private async Task WatchAsync()
+    private async Task WatchAsync(StateSnapshot initial)
     {
         try
         {
-            await foreach (var update in client.WatchStateAsync(token))
+            await foreach (var update in client.WatchStateAsync(token, initial))
             {
                 if (update.ConnectionError is { } error)
                 {
@@ -604,6 +604,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Status = $"Opened {session.ProjectPath ?? session.InputPath}";
     }, busy: true);
 
+    internal event Action? ProjectActivated;
+
     private async Task ActivateProjectAsync(SessionInfo session)
     {
         UpdateSession(Sessions, session);
@@ -613,6 +615,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             SelectedProjectNode = ProjectNodes.First(node => node.SessionId == session.Id);
             SelectedProjectNode.IsExpanded = true;
+            Status = $"Loading {Path.GetFileName(session.ProjectPath ?? session.InputPath)}…";
+            ProjectActivated?.Invoke();
         }
         await LoadResultsAsync(session);
         if (IsSharedHost) await RestoreSavedLayoutAsync();
@@ -917,7 +921,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             details = await client.GetProjectDetailsAsync(session.Id, token);
             libraries = await client.GetLibrariesAsync(session.Id, token);
             properties = await client.GetProgramPropertiesAsync(new(session.Id, program.Id), token);
-            segments = await client.GetSegmentsAsync(new(session.Id, program.Id), token);
+            segments = await client.GetSegmentsAsync(new(session.Id, program.Id, DeferAnalysis: true), token);
             resources = await client.GetResourcesAsync(new(session.Id, program.Id, ExpectedRevision: session.Revision), token);
         }
         catch (HostException exception) when (exception.Code == "StaleRevision")
@@ -968,6 +972,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Category($"Platform: {properties.PlatformDescription}", "Platform", properties, properties.Platform);
         var segmentRoot = Category("Segments", "Segments");
         MemoryRegions.Clear();
+        // Share the first exact lookup across all expanded nodes of this tree.
+        Task<SegmentInfo[]>? exactSegments = null;
         foreach (var segment in segments)
         {
             var region = segment.Region;
@@ -978,10 +984,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Kind = "Segment", SessionId = session.Id, ProgramId = program.Id, Item = region,
                 ToolTip = $"{region.Name}\nAddress: {region.Address}\nSize: {region.Length:X}\n{region.Access}"
             };
-            if (segment.ProcedureCount + segment.GlobalCount > 0)
+            if (segment.GlobalsDeferred || segment.ProcedureCount + segment.GlobalCount > 0)
             {
                 segmentNode.Children.Add(new ProjectNode { Title = "Loading...", Kind = "Placeholder", SessionId = session.Id });
-                segmentNode.LoadChildren = item => ExecuteAsync(() => LoadSegmentChildrenAsync(item, session, program, segment));
+                Task LoadChildren(ProjectNode item) => ExecuteAsync(async () =>
+                {
+                    var current = segment;
+                    if (segment.GlobalsDeferred)
+                    {
+                        var pending = exactSegments ??= client.GetSegmentsAsync(new(session.Id, program.Id), token);
+                        SegmentInfo[] resolved;
+                        try { resolved = await pending; }
+                        catch
+                        {
+                            if (exactSegments == pending) exactSegments = null;
+                            item.LoadChildren = LoadChildren;
+                            throw;
+                        }
+                        if (SelectedSession?.Id != session.Id || SelectedSession.Revision != session.Revision ||
+                            SelectedProgram?.Id != program.Id) return;
+                        current = resolved.First(s => s.Region.Address == region.Address);
+                    }
+                    await LoadSegmentChildrenAsync(item, session, program, current);
+                });
+                segmentNode.LoadChildren = LoadChildren;
             }
             segmentRoot.Children.Add(segmentNode);
             if (expanded.Contains(("Segment", segmentNode.Title))) segmentNode.IsExpanded = true;
@@ -1006,7 +1032,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 Title = "Global variables", Kind = "Globals", SessionId = session.Id, ProgramId = program.Id, Item = segment.Region
             });
-        await AppendSegmentProceduresAsync(node, session, program, segment.Region.Address, 0);
+        if (segment.ProcedureCount > 0)
+            await AppendSegmentProceduresAsync(node, session, program, segment.Region.Address, 0);
     }
 
     private sealed record SegmentPage(string Address, int Offset);
@@ -1637,7 +1664,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void SaveWorkspacePreferences()
     {
         // Closing the startup picker must not overwrite previously saved documents.
-        if (IsSharedHost && !layoutRestored && Sessions.Count == 0) return;
+        if (IsSharedHost && !layoutRestored && (Sessions.Count == 0 || (IsBusy && preferences?.Data.Layout is not null))) return;
         if (preferences is not null) preferences.UpdateLayout(factory.CaptureLayout(Layout));
     }
 

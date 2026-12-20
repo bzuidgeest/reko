@@ -67,7 +67,7 @@ public sealed record RegisterValue(string Register, string Value);
 public sealed record RegisterValuesRequest(Guid SessionId, Guid ProcedureId);
 public sealed record RegisterValues(Guid ProcedureId, IReadOnlyList<RegisterValue> Values, IReadOnlyList<string> Registers, long Revision);
 public sealed record SetRegisterValuesRequest(Guid SessionId, Guid ProcedureId, IReadOnlyList<RegisterValue> Values, long ExpectedRevision);
-public sealed record SegmentInfo(MemoryRegionInfo Region, int ProcedureCount, int GlobalCount);
+public sealed record SegmentInfo(MemoryRegionInfo Region, int ProcedureCount, int GlobalCount, bool GlobalsDeferred = false);
 public sealed record SegmentProcedureRequest(Guid SessionId, Guid ProgramId, string SegmentAddress, int Offset = 0, int Count = 200, long? ExpectedRevision = null);
 public sealed record GlobalsRequest(Guid SessionId, Guid ProgramId, string SegmentAddress, int Offset = 0, int Count = 200, long? ExpectedRevision = null);
 public sealed record GlobalInfo(string Address, string Name, string Type, int Size, string Value);
@@ -165,7 +165,7 @@ public sealed record RenameProcedureRequest(Guid SessionId, Guid ProcedureId, st
 public sealed record EditProcedureSignatureRequest(Guid SessionId, Guid ProcedureId, string Signature, long ExpectedRevision);
 public sealed record ProcedureDetailRequest(Guid SessionId, Guid ProcedureId, int Offset = 0, int Count = WireProtocol.MaximumChunkLength, long? ExpectedRevision = null);
 public sealed record ProcedureDetail(ProcedureInfo Procedure, OutputChunk Source);
-public sealed record ProgramRequest(Guid SessionId, Guid ProgramId);
+public sealed record ProgramRequest(Guid SessionId, Guid ProgramId, bool DeferAnalysis = false);
 public sealed record AnalysisOptions(bool ExtractResources = false);
 public sealed record SetAnalysisOptionsRequest(Guid SessionId, AnalysisOptions Options, long ExpectedRevision);
 // Unscanned lists the image-map fragments the scanner did not reach (Forms "Show unscanned fragments"), Strings finds strings
