@@ -19,7 +19,9 @@
 #endregion
 
 using NUnit.Framework;
+using Reko.Arch.X86;
 using Reko.Core;
+using Reko.Environments.Msdos;
 using Reko.Core.Expressions;
 using Reko.Core.Loading;
 using Reko.Core.Memory;
@@ -76,6 +78,43 @@ namespace Reko.UnitTests.Decompiler.Typing
         private void Given_TypedConstantRewriter()
         {
             tcr = new TypedConstantRewriter(program, program.TypeStore, new ExpressionEmitter(), new FakeDecompilerEventListener());
+        }
+
+        private FakeDecompilerEventListener Given_DosRewriter()
+        {
+            var services = new ServiceContainer();
+            var arch = new X86ArchitectureReal(services, "x86-real-16", new());
+            program.Architecture = arch;
+            program.Platform = new MsdosPlatform(services, arch);
+            var log = new FakeDecompilerEventListener();
+            tcr = new TypedConstantRewriter(program, store, new ExpressionEmitter(), log);
+            return log;
+        }
+
+        [Test]
+        public void Tcr_SystemMemoryResolvesAliasesWithoutAddingSegments()
+        {
+            var log = Given_DosRewriter();
+            var field = tcr.Rewrite(Address.SegPtr(0, 0x41A), null, PrimitiveType.Word16);
+            Assert.That(field.ToString(), Is.EqualTo("biosData.keyboardBufferHead"));
+            var visitor = new TypedExpressionRewriter(program, store, log);
+            var access = new ExpressionEmitter().SegMem(PrimitiveType.Word16, Constant.Word16(0x40), Constant.Word16(0x1A));
+            Assert.That(visitor.VisitMemoryAccess(access).ToString(), Is.EqualTo(field.ToString()));
+            Assert.That(log.LastDiagnostic, Is.Null);
+            Assert.That(program.SegmentMap.Segments.Count, Is.EqualTo(1));
+            tcr.Rewrite(Address.SegPtr(0x1234, 5), null, PrimitiveType.Byte);
+            Assert.That(log.LastDiagnostic, Does.Contain("Selector 1234 has no known segment"));
+        }
+
+        [TestCase(0x1A)]
+        [TestCase(0x1B)]
+        public void Tcr_ImageBytesTakePrecedenceOverSystemMemory(int offset)
+        {
+            var bytes = new ByteMemoryArea(Address.SegPtr(0x40, (uint) offset), new byte[1]);
+            program.SegmentMap.AddSegment(new ImageSegment("loaded", bytes, AccessMode.ReadWrite));
+            Given_DosRewriter();
+            var field = tcr.Rewrite(Address.SegPtr(0, 0x41A), null, PrimitiveType.Word16);
+            Assert.That(field.ToString(), Does.Not.Contain("biosData"));
         }
 
         private void Given_Global(uint address, DataType dt)

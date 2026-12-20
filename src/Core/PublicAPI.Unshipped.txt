@@ -1103,6 +1103,8 @@ Reko.Core.IO.UbjsonMarker.ObjectEnd = 125 -> Reko.Core.IO.UbjsonMarker
 Reko.Core.IO.UbjsonMarker.String = 83 -> Reko.Core.IO.UbjsonMarker
 Reko.Core.IO.UbjsonMarker.True = 84 -> Reko.Core.IO.UbjsonMarker
 Reko.Core.IO.UbjsonMarker.UInt8 = 85 -> Reko.Core.IO.UbjsonMarker
+Reko.Core.IPlatformMemory
+Reko.Core.IPlatformMemory.ResolveMemoryAccess(Reko.Core.Address address, long size) -> Reko.Core.Expressions.Expression?
 Reko.Core.IPlatform.GetTrampolineDestination(Reko.Core.Address! addrJumpInstr, System.Collections.Generic.List<Reko.Core.Rtl.RtlInstructionCluster!>! clusters, Reko.Core.IRewriterHost! host) -> Reko.Core.Trampoline?
 Reko.Core.IPlatform.ProcedurePrologs.get -> Reko.Core.MaskedPattern![]!
 Reko.Core.IPlatform.TrashedRegisters.get -> System.Collections.Generic.IReadOnlySet<Reko.Core.RegisterStorage!>!
@@ -2521,6 +2523,7 @@ Reko.Core.Address.Comparer.Equals(Reko.Core.Address? x, Reko.Core.Address? y) ->
 Reko.Core.Address.Comparer.GetHashCode(Reko.Core.Address! obj) -> int
 Reko.Core.Address.CompareTo(object? a) -> int
 Reko.Core.Address.CompareTo(Reko.Core.Address? that) -> int
+Reko.Core.Address.IsRealMode.get -> bool
 Reko.Core.Address32
 Reko.Core.Address32.Address32(uint addr) -> void
 Reko.Core.Address64

@@ -43,6 +43,19 @@ using System.Text;
 namespace Reko.Core
 {
     /// <summary>
+    /// Optional descriptions of runtime memory outside the loaded program.
+    /// No bytes are added to the image or assumed to have an initial value.
+    /// </summary>
+    public interface IPlatformMemory
+    {
+        /// <summary>
+        /// Returns a typed lvalue for an exact memory access, or null if the
+        /// address or access size is unknown. Size uses the same units as DataType.Size.
+        /// </summary>
+        Expression? ResolveMemoryAccess(Address address, long size);
+    }
+
+    /// <summary>
     /// A Platform is an abstraction of the operating environment,
     /// say MS-DOS, Win32, or Posix.
     /// </summary>

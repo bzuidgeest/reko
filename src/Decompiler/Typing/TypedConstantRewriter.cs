@@ -107,6 +107,24 @@ namespace Reko.Typing
             return dt.Accept(this);
         }
 
+        internal Expression? ResolvePlatformMemory(Address addr, DataType type)
+        {
+            if (platform is not IPlatformMemory memory ||
+                memory.ResolveMemoryAccess(addr, type.Size) is not Expression field)
+                return null;
+
+            // Image data wins even for aliases and partially overlapping accesses.
+            if (program.SegmentMap is { } map)
+            {
+                for (long i = 0; i < type.Size; ++i)
+                {
+                    if (map.TryFindSegment(addr.ToLinear() + (ulong) i, out _))
+                        return null;
+                }
+            }
+            return field;
+        }
+
         /// <summary>
         /// Given an address, rewrites it to a field access, possibly
         /// with a dereference or address-of operation.
@@ -118,6 +136,8 @@ namespace Reko.Typing
         public Expression Rewrite(Address addr, Expression? basePtr, DataType? dtResult)
         {
             this.dtResult = dtResult;
+            if (dtResult is not null && ResolvePlatformMemory(addr, dtResult) is Expression fieldAccess)
+                return fieldAccess;
             if (addr.Selector.HasValue)
             {
                 if (!TryGetIdentifierForSelector(addr.Selector.Value, out Identifier? segId))

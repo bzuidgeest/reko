@@ -62,6 +62,81 @@ namespace Reko.UnitTests.Environments.Msdos
             this.platform = new MsdosPlatform(sc, arch);
         }
 
+        [TestCase(0, 0x41A, 2, "biosData.keyboardBufferHead")]
+        [TestCase(0x40, 0x1A, 2, "biosData.keyboardBufferHead")]
+        [TestCase(0x40, 0x20, 2, "biosData.keyboardBuffer[")]
+        [TestCase(0x40, 0x04, 2, "biosData.serialPortBase[")]
+        [TestCase(0x40, 0x49, 1, "biosData.videoMode")]
+        [TestCase(0x40, 0x6C, 4, "biosData.timerTicks")]
+        [TestCase(0x40, 0x6E, 2, "biosData.timerTicks")]
+        [TestCase(0x40, 0x75, 1, "biosData.hardDiskCount")]
+        [TestCase(0x40, 0x98, 4, "biosData.rtcWaitFlagAddress")]
+        [TestCase(0x40, 0xCC, 1, "biosData.convertibleNmiScanCodes[")]
+        [TestCase(0x50, 0, 1, "dosData.printScreenStatus")]
+        [TestCase(0xA000, 0xFFFF, 1, "egaVgaMemory[")]
+        [TestCase(0xB000, 0, 2, "monochromeVideoMemory")]
+        [TestCase(0xB800, 3, 2, "colorVideoMemory")]
+        [TestCase(0xBFFF, 15, 1, "colorVideoMemory[")]
+        [TestCase(0xC000, 0, 2, "videoBiosHeader.signature")]
+        [TestCase(0xC000, 2, 1, "videoBiosHeader.sizeIn512ByteBlocks")]
+        [TestCase(0xC000, 3, 1, "videoBiosWindow[")]
+        [TestCase(0xF000, 0xFE6D, 1, "biosGraphicsFont8x8[")]
+        [TestCase(0xF000, 0x100, 8, "systemBiosWindow")]
+        [TestCase(0xFFFF, 5, 1, "biosIdentification.releaseDate[")]
+        [TestCase(0xF000, 0xFFFE, 1, "biosIdentification.machineModel")]
+        public void Msdos_SystemMemory(int segment, int offset, int width, string expected)
+        {
+            Given_MsdosPlatform();
+            var addr = Address.SegPtr((ushort) segment, (uint) offset);
+            var access = ((IPlatformMemory) platform).ResolveMemoryAccess(addr, width);
+            Assert.That(access, Is.Not.Null);
+            Assert.That(access.DataType.Size, Is.EqualTo(width));
+            Assert.That(access.ToString(), Does.Contain(expected));
+        }
+
+        [Test]
+        public void Msdos_InterruptVectors()
+        {
+            Given_MsdosPlatform();
+            var memory = (IPlatformMemory) platform;
+            for (uint i = 0; i < 256; ++i)
+            {
+                var addr = Address.SegPtr(0, i * 4);
+                var vector = memory.ResolveMemoryAccess(addr, 4);
+                Assert.That(vector.DataType, Is.EqualTo(PrimitiveType.SegPtr32));
+                Assert.That(vector.ToString(), Does.StartWith($"interruptVectors.int{i:X2}"));
+                var name = vector.ToString().Replace(".address", "");
+                Assert.That(memory.ResolveMemoryAccess(addr, 2).ToString(), Is.EqualTo(name + ".parts.offset"));
+                Assert.That(memory.ResolveMemoryAccess(addr + 2, 2).ToString(), Is.EqualTo(name + ".parts.segment"));
+            }
+        }
+
+        [TestCase(0, 3, 2)]
+        [TestCase(0x40, 0x15, 1)]
+        [TestCase(0x40, 0x49, 2)]
+        [TestCase(0x40, 0x6C, 3)]
+        [TestCase(0x1234, 5, 1)]
+        [TestCase(0xA001, 0xFFFF, 2)]
+        [TestCase(0xB800, 0x7FFF, 2)]
+        [TestCase(0xC800, 0, 1)]
+        [TestCase(0xE000, 0, 1)]
+        [TestCase(0xFFFF, 0x10, 1)]
+        public void Msdos_UnknownOrCrossingAccess(int segment, int offset, int width)
+        {
+            Given_MsdosPlatform();
+            var addr = Address.SegPtr((ushort) segment, (uint) offset);
+            Assert.That(((IPlatformMemory) platform).ResolveMemoryAccess(addr, width), Is.Null);
+        }
+
+        [Test]
+        public void Msdos_OnlyRealModeAddresses()
+        {
+            Given_MsdosPlatform();
+            var memory = (IPlatformMemory) platform;
+            Assert.That(memory.ResolveMemoryAccess(Address.Ptr32(0x41A), 2), Is.Null);
+            Assert.That(memory.ResolveMemoryAccess(Address.ProtectedSegPtr(0x40, 0x1A), 2), Is.Null);
+        }
+
         private void Given_Procedure()
         {
             this.proc = Procedure.Create(arch, Address.Ptr32(0x1000), arch.CreateFrame());

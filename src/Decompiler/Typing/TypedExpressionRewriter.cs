@@ -349,6 +349,11 @@ namespace Reko.Typing
             Expression ea;
             if (access.EffectiveAddress is SegmentedPointer segptr)
             {
+                if (program.Platform is IPlatformMemory &&
+                    segptr.BasePointer is Constant { IsValid: true } seg &&
+                    segptr.Offset is Constant { IsValid: true } off &&
+                    tcr.ResolvePlatformMemory(program.Architecture.MakeSegmentedAddress(seg, off), access.DataType) is Expression field)
+                    return field;
                 this.basePtr = segptr.BasePointer;
                 ea = Rewrite(segptr.Offset, access.DataType);
             }

@@ -82,6 +82,11 @@ namespace Reko.Core
         public readonly bool IsZero => ToLinear() == 0;
 
         /// <summary>
+        /// True for segmented addresses using x86 real-mode addressing.
+        /// </summary>
+        public readonly bool IsRealMode => type == SegmentedReal;
+
+        /// <summary>
         /// Returns the offset part of this address.
         /// </summary>
         public readonly ulong Offset => uOffset;
