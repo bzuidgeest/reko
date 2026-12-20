@@ -174,6 +174,7 @@ public sealed partial class SessionManager
         {
             var procedures = session.Procedures;
             var outputs = session.Outputs;
+            int previousCount = session.StagedEdits.Count;
             var signatures = new Dictionary<Guid, string>(session.ProcedureSignatures);
             try
             {
@@ -186,20 +187,25 @@ public sealed partial class SessionManager
             }
             catch
             {
-                foreach (var edit in edits) session.StagedEdits.Remove(edit);
+                session.StagedEdits.RemoveRange(previousCount, session.StagedEdits.Count - previousCount);
                 session.Procedures = procedures;
                 session.Outputs = outputs;
                 session.ProcedureSignatures = signatures;
-                if (session.Job is { } job) job.FrozenSnapshot ??= Snapshot(job);
-                session.Services?.Dispose();
-                session.Services = null;
-                session.Engine = null;
-                session.CodeLayouts.Clear();
-                session.Scanned = session.Flowed = session.Analyzed = false;
-                session.Listener = new EngineListener();
+                DiscardEditedEngine(session);
                 throw;
             }
         }
+    }
+
+    private void DiscardEditedEngine(Session session)
+    {
+        if (session.Job is { } job) job.FrozenSnapshot ??= Snapshot(job);
+        session.Services?.Dispose();
+        session.Services = null;
+        session.Engine = null;
+        session.CodeLayouts.Clear();
+        session.Scanned = session.Flowed = session.Analyzed = false;
+        session.Listener = new EngineListener();
     }
 
     private static void ValidateIdentifier(string name)

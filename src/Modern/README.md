@@ -447,6 +447,51 @@ choices in the conversation, never through the transport.
 - `reko_memory_map`, `reko_image_map`, `reko_read_memory`, `reko_dump_memory`, `reko_search_memory`, `reko_read_disassembly`
 - `reko_call_graph`, `reko_call_hierarchy`, `reko_list_resources`, `reko_read_resource`, `reko_preview_resource`
 
+### Working in batches
+
+When investigating a group of related functions, use `reko_list_procedures`
+to get IDs and a revision. Pass that revision as `expectedRevision` to
+`reko_get_procedures` with 1–32 distinct `procedureIds`. It returns source
+in request order. The per-procedure `count` defaults to 4,096 characters
+and can be up to 8,192. For longer functions, continue individually with
+`reko_get_procedure` using `source.nextOffset` and the same revision.
+
+Each write takes `sessionId`, `expectedRevision` and 1–100 entries. Use one
+entry per target. The two address-based commands also require `programId`.
+
+| MCP tool | Array | Fields per entry |
+| --- | --- | --- |
+| `reko_rename_procedures` | `renames` | `procedureId`, `name` |
+| `reko_edit_procedures` | `edits` | `procedureId` and either or both of `name` and `signature` |
+| `reko_set_declarations` | `declarations` | `address`, `text` containing a global declaration, procedure name or function declaration |
+| `reko_set_comments` | `comments` | `address`, `text` (empty removes the comment) |
+
+Prefer one `reko_edit_procedures` call for related renames and C signatures.
+The host validates the final names within each program, so two functions
+can exchange names. A signature edit alone preserves the procedure name.
+For example, after decompilation you can send this argument object with
+IDs from your session.
+
+```json
+{
+  "sessionId": "4d967867-e48d-4c7b-87aa-e1c21a533503",
+  "expectedRevision": 18,
+  "edits": [
+    { "procedureId": "fab32eac-eb56-4fea-aba3-e7c821ef4f88", "name": "read_header" },
+    { "procedureId": "4c10a041-fcae-4e16-bc5f-da7aa9544cb9", "name": "decode_frame", "signature": "int decode_frame(void)" }
+  ]
+}
+```
+
+The host checks the entire batch before applying it, regenerates source at
+most once and publishes one revision for the changes. Use the returned
+revision for the next batch. A stale revision or invalid entry rejects
+the batch. Review the current state before retrying. Comments update
+listings immediately and enter generated code on analysis restart. Global
+declarations follow the same analysis rules as `reko_set_declaration`.
+
+### Keeping clients synchronized
+
 Use `reko_get_state` to attach to an existing Avalonia session. Read the
 current settings and pass the returned revision as `expectedRevision` when
 editing. A stale revision means another client changed the project. Read the

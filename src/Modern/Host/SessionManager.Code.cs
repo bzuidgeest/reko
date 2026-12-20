@@ -400,55 +400,8 @@ public sealed partial class SessionManager
     });
 
     // The Forms DeclarationFormInteractor: names and signatures of procedures, or global variable declarations.
-    public Task<SessionInfo> SetDeclarationAsync(SetDeclarationRequest request) => OnEngine(() =>
-    {
-        if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 4096)
-            throw new RequestException("InvalidDeclaration", "Provide a declaration of at most 4096 characters.");
-        var session = FindSession(request.SessionId);
-        lock (gate) CheckRevision(session, request.ExpectedRevision);
-        RequireIdle(session);
-        var stage = session.Info.AnalysisStage;
-        var engine = EnsureCurrentStage(session);
-        var program = FindProgram(session, engine, request.ProgramId);
-        var address = ParseMappedAddress(program, request.Address);
-        var parsed = UserDeclarations.Parse(program, address, request.Text);
-        if (parsed.Kind == DeclarationKind.Invalid)
-            throw new RequestException("InvalidDeclaration", "Enter a C function or global variable declaration, or a procedure name.");
-        var isProcedure = program.Procedures.ContainsKey(address);
-        ProcedureInfo? info;
-        lock (gate) info = session.Procedures.FirstOrDefault(procedure => procedure.ProgramId == request.ProgramId && procedure.Address == address.ToString());
-        if (parsed.Kind is DeclarationKind.Signature or DeclarationKind.Name)
-        {
-            ValidateIdentifier(parsed.Name ?? "");
-            lock (gate)
-                if (session.Procedures.Any(procedure => procedure.ProgramId == request.ProgramId && procedure.Id != info?.Id && procedure.Name == parsed.Name))
-                    throw new RequestException("DuplicateName", "Another procedure in this program already has that name.");
-            if (!isProcedure && stage >= AnalysisStage.Analyzed)
-                throw new RequestException("AnalysisCompleted", "Declare new procedures before data flow analysis, or restart the analysis first.");
-        }
-        var edit = new StagedEdit(stage, "declaration", request.ProgramId, address.ToString(), info?.Id, Text: parsed.Text);
-        return CommitStagedEdit(session, edit, "DeclarationChanged", () =>
-        {
-            ApplyDeclaration(program, engine, stage, address, parsed.Text);
-            if (info is not null && parsed.Kind == DeclarationKind.Signature)
-                session.ProcedureSignatures[info.Id] = parsed.Text;
-            if (stage < AnalysisStage.Scanned)
-                return;
-            ProcedureInfo[] procedures;
-            if (stage == AnalysisStage.Completed && parsed.Kind != DeclarationKind.Global)
-            {
-                engine.WriteDecompilerProducts();
-                if (session.Listener.HasErrors)
-                    throw new RequestException("AnalysisFailed", "Regenerating output after the declaration failed.");
-                (procedures, var outputs) = CaptureProducts(session, engine);
-                session.Outputs = outputs;
-            }
-            else
-                procedures = CaptureProcedures(session, engine);
-            session.Procedures = procedures.Select(procedure => info is not null && procedure.Id == info.Id && parsed.Kind == DeclarationKind.Signature
-                ? procedure with { Signature = parsed.Text } : procedure).ToArray();
-        });
-    });
+    public Task<SessionInfo> SetDeclarationAsync(SetDeclarationRequest request) =>
+        SetDeclarationsAsync(new(request.SessionId, request.ProgramId, [new(request.Address, request.Text)], request.ExpectedRevision));
 
     public Task<CommentInfo> GetCommentAsync(AddressRequest request) => OnEngine(() =>
     {
@@ -459,22 +412,8 @@ public sealed partial class SessionManager
     });
 
     // The Forms CommentFormInteractor. The scanner injects comments into code, so decompiled code shows them after a restart.
-    public Task<SessionInfo> SetCommentAsync(SetCommentRequest request) => OnEngine(() =>
-    {
-        if (request.Text?.Length > 4096)
-            throw new RequestException("InvalidComment", "Comments are limited to 4096 characters.");
-        var session = FindSession(request.SessionId);
-        lock (gate) CheckRevision(session, request.ExpectedRevision);
-        RequireIdle(session);
-        var engine = EnsureCurrentStage(session);
-        var program = FindProgram(session, engine, request.ProgramId);
-        var address = ParseMappedAddress(program, request.Address);
-        var text = string.IsNullOrWhiteSpace(request.Text) ? null : request.Text.Trim();
-        if (UserDeclarations.GetComment(program, address) == text)
-            lock (gate) return session.Info;
-        var edit = new StagedEdit(session.Info.AnalysisStage, "comment", request.ProgramId, address.ToString(), Text: text);
-        return CommitStagedEdit(session, edit, "CommentChanged", () => UserDeclarations.SetComment(program, address, text));
-    });
+    public Task<SessionInfo> SetCommentAsync(SetCommentRequest request) =>
+        SetCommentsAsync(new(request.SessionId, request.ProgramId, [new(request.Address, request.Text)], request.ExpectedRevision));
 
     // The Forms BlockNameInteractor; structured code keeps the labels it was generated with until the analysis is restarted.
     public Task<SessionInfo> SetBlockLabelAsync(SetBlockLabelRequest request) => OnEngine(() =>

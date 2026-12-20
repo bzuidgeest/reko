@@ -66,6 +66,14 @@ public sealed class HostClient
         CallAsync<ChangeBatch>("state.changes", request, token);
     public Task<SessionInfo> OpenRawAsync(string path, RawImageOptions options, CancellationToken token = default, string? projectPath = null) =>
         OpenAsync(new(path, options, ProjectPath: projectPath), token);
+    public Task<SessionInfo> EditProceduresAsync(EditProceduresRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("procedures.edit-many", request, token);
+    public Task<ProcedureDetail[]> GetProcedureSourcesAsync(ProcedureSourcesRequest request, CancellationToken token = default) =>
+        CallAsync<ProcedureDetail[]>("procedures.get-many", request, token);
+    public Task<SessionInfo> SetCommentsAsync(SetCommentsRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("code.setComments", request, token);
+    public Task<SessionInfo> SetDeclarationsAsync(SetDeclarationsRequest request, CancellationToken token = default) =>
+        CallAsync<SessionInfo>("code.setDeclarations", request, token);
     public Task<SessionInfo> RenameProcedureAsync(RenameProcedureRequest request, CancellationToken token = default) =>
         CallAsync<SessionInfo>("procedures.rename", request, token);
     public Task<SessionInfo> EditProcedureSignatureAsync(EditProcedureSignatureRequest request, CancellationToken token = default) =>

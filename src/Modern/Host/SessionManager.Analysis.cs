@@ -587,122 +587,25 @@ public sealed partial class SessionManager
         var info = session.Procedures.FirstOrDefault(procedure => procedure.Id == request.ProcedureId)
             ?? throw new RequestException("UnknownProcedure", "The procedure ID does not belong to this session.");
         var engine = EnsureAnalyzed(session);
+        return RenderProcedure(session, engine, info, request.Offset, request.Count);
+    });
+
+    private static ProcedureDetail RenderProcedure(Session session, Decompiler engine, ProcedureInfo info, int offset, int count)
+    {
         var program = FindProgram(session, engine, info.ProgramId);
         var procedure = program.Procedures[ParseAddress(program, info.Address)];
         using var text = new StringWriter();
         engine.WriteDecompiledObjects(program, info.Name + ".c", [procedure], text);
         if (text.GetStringBuilder().Length > 16 * 1024 * 1024)
             throw new RequestException("OutputTooLarge", "The procedure source exceeds 16 MiB.");
-        return new ProcedureDetail(info, ReadText(text.ToString(), info.Id, request.Offset, request.Count, session.Info.Revision));
-    });
+        return new ProcedureDetail(info, ReadText(text.ToString(), info.Id, offset, count, session.Info.Revision));
+    }
 
-    public Task<SessionInfo> RenameProcedureAsync(RenameProcedureRequest request) => OnEngine(() =>
-    {
-        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Length > 128
-            || !(char.IsAsciiLetter(request.Name[0]) || request.Name[0] == '_')
-            || request.Name.Any(character => !(char.IsAsciiLetterOrDigit(character) || character == '_'))
-            || CLexer.StdKeywords.ContainsKey(request.Name))
-            throw new RequestException("InvalidName", "Use a C identifier of at most 128 ASCII characters.");
-        var session = FindSession(request.SessionId);
-        lock (gate) CheckRevision(session, request.ExpectedRevision);
-        var info = session.Procedures.FirstOrDefault(procedure => procedure.Id == request.ProcedureId)
-            ?? throw new RequestException("UnknownProcedure", "The procedure ID does not belong to this session.");
-        if (info.Name == request.Name)
-            return session.Info;
-        if (session.Procedures.Any(procedure => procedure.ProgramId == info.ProgramId && procedure.Id != info.Id && procedure.Name == request.Name))
-            throw new RequestException("DuplicateName", "Another procedure in this program already has that name.");
-        var engine = EnsureAnalyzed(session);
-        var program = FindProgram(session, engine, info.ProgramId);
-        var address = ParseAddress(program, info.Address);
-        var procedure = program.Procedures[address];
-        var oldName = procedure.Name;
-        var user = program.EnsureUserProcedure(address, oldName);
-        var oldUserName = user.Name;
-        var oldProcedures = session.Procedures;
-        var oldOutputs = session.Outputs;
-        var rename = new StagedEdit(AnalysisStage.Completed, "rename", info.ProgramId, info.Address, info.Id, Text: request.Name);
-        try
-        {
-            procedure.Name = request.Name;
-            user.Name = request.Name;
-            engine.WriteDecompilerProducts();
-            if (session.Listener.HasErrors)
-                throw new RequestException("AnalysisFailed", "Regenerating output after the edit failed.");
-            var (procedures, outputs) = CaptureProducts(session, engine);
-            lock (gate)
-            {
-                session.Procedures = procedures;
-                session.Outputs = outputs;
-                session.StagedEdits.Add(rename);
-                Commit(session, "ProcedureRenamed");
-                return session.Info;
-            }
-        }
-        catch
-        {
-            procedure.Name = oldName;
-            user.Name = oldUserName;
-            lock (gate) { session.Procedures = oldProcedures; session.Outputs = oldOutputs; session.StagedEdits.Remove(rename); }
-            throw;
-        }
-    });
+    public Task<SessionInfo> RenameProcedureAsync(RenameProcedureRequest request) =>
+        EditProceduresAsync(new(request.SessionId, [new(request.ProcedureId, Name: request.Name)], request.ExpectedRevision));
 
-    public Task<SessionInfo> EditProcedureSignatureAsync(EditProcedureSignatureRequest request) => OnEngine(() =>
-    {
-        if (string.IsNullOrWhiteSpace(request.Signature) || request.Signature.Length > 4096)
-            throw new RequestException("InvalidSignature", "Provide a nonempty C function declaration of at most 4096 characters.");
-        var session = FindSession(request.SessionId);
-        lock (gate) CheckRevision(session, request.ExpectedRevision);
-        var info = session.Procedures.FirstOrDefault(procedure => procedure.Id == request.ProcedureId)
-            ?? throw new RequestException("UnknownProcedure", "The procedure ID does not belong to this session.");
-        var engine = EnsureAnalyzed(session);
-        var program = FindProgram(session, engine, info.ProgramId);
-        var address = ParseAddress(program, info.Address);
-        var procedure = program.Procedures[address];
-        var user = program.EnsureUserProcedure(address, info.Name);
-        var parsed = new UserSignatureBuilder(program).ParseFunctionDeclaration(request.Signature);
-        if (parsed?.Signature is null)
-            throw new RequestException("InvalidSignature", "The declaration could not be parsed as a C function signature.");
-        var previousSignature = user.CSignature;
-        var previousSerialized = user.Signature;
-        var previousProcedureSignature = procedure.Signature;
-        var previousProcedures = session.Procedures;
-        var previousOutputs = session.Outputs;
-        var hadSavedSignature = session.ProcedureSignatures.TryGetValue(info.Id, out var savedSignature);
-        var signatureEdit = new StagedEdit(AnalysisStage.Completed, "signature", info.ProgramId, info.Address, info.Id, Text: request.Signature);
-        try
-        {
-            ApplySignature(program, procedure, user, request.Signature);
-            session.ProcedureSignatures[info.Id] = request.Signature;
-            engine.WriteDecompilerProducts();
-            if (session.Listener.HasErrors)
-                throw new RequestException("AnalysisFailed", "Regenerating output after the signature edit failed.");
-            var (procedures, outputs) = CaptureProducts(session, engine);
-            for (var index = 0; index < procedures.Length; ++index)
-                if (procedures[index].Id == info.Id)
-                    procedures[index] = procedures[index] with { Signature = request.Signature };
-            lock (gate)
-            {
-                session.Procedures = procedures;
-                session.Outputs = outputs;
-                session.StagedEdits.Add(signatureEdit);
-                Commit(session, "ProcedureSignatureChanged");
-                return session.Info;
-            }
-        }
-        catch
-        {
-            user.CSignature = previousSignature;
-            user.Signature = previousSerialized;
-            procedure.Signature = previousProcedureSignature;
-            if (hadSavedSignature)
-                session.ProcedureSignatures[info.Id] = savedSignature!;
-            else
-                session.ProcedureSignatures.Remove(info.Id);
-            lock (gate) { session.Procedures = previousProcedures; session.Outputs = previousOutputs; session.StagedEdits.Remove(signatureEdit); }
-            throw;
-        }
-    });
+    public Task<SessionInfo> EditProcedureSignatureAsync(EditProcedureSignatureRequest request) =>
+        EditProceduresAsync(new(request.SessionId, [new(request.ProcedureId, Signature: request.Signature)], request.ExpectedRevision));
 
     private static void ApplySignature(Reko.Core.Program program, Procedure procedure, UserProcedure user, string signature)
     {

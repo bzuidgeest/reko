@@ -117,12 +117,12 @@ public sealed partial class DecompilerTools(HostClient client, SharedProjects pr
         int count = WireProtocol.MaximumChunkLength, long? expectedRevision = null, CancellationToken cancellationToken = default) =>
         client.GetProcedureAsync(new(sessionId, procedureId, offset, count, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_rename_procedure"), Description("Rename a procedure and regenerate source/references. Requires the current session revision; stale revisions are rejected. Do not automatically retry mutations.")]
+    [McpServerTool(Name = "reko_rename_procedure"), Description("Rename one procedure and regenerate source/references. Prefer reko_rename_procedures for several names. Requires the current session revision; stale revisions are rejected. Do not automatically retry mutations.")]
     public Task<SessionInfo> RenameProcedure(Guid sessionId, Guid procedureId, string name, long expectedRevision,
         CancellationToken cancellationToken) =>
         client.RenameProcedureAsync(new(sessionId, procedureId, name, expectedRevision), cancellationToken);
 
-    [McpServerTool(Name = "reko_edit_procedure_signature"), Description("Set a procedure's C declaration and regenerate source. Requires the current revision; invalid declarations and stale edits are rejected.")]
+    [McpServerTool(Name = "reko_edit_procedure_signature"), Description("Set one procedure signature and regenerate source. Prefer reko_edit_procedures for multiple signatures. Requires the current revision; invalid declarations and stale edits are rejected.")]
     public Task<SessionInfo> EditProcedureSignature(Guid sessionId, Guid procedureId, string signature, long expectedRevision,
         CancellationToken cancellationToken) =>
         client.EditProcedureSignatureAsync(new(sessionId, procedureId, signature, expectedRevision), cancellationToken);

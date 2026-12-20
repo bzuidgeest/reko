@@ -161,6 +161,13 @@ public sealed record ChangeRequest(Guid InstanceId, long AfterSequence, int Coun
 public sealed record StateChange(long Sequence, string Kind, Guid SessionId, long Revision);
 public sealed record ChangeBatch(Guid InstanceId, long Sequence, IReadOnlyList<StateChange> Changes, bool RequiresSnapshot);
 public sealed record HostStateUpdate(StateSnapshot? Snapshot, string? ConnectionError);
+public sealed record ProcedureBatchEdit(Guid ProcedureId, string? Name = null, string? Signature = null);
+public sealed record EditProceduresRequest(Guid SessionId, ProcedureBatchEdit[] Edits, long ExpectedRevision);
+public sealed record ProcedureSourcesRequest(Guid SessionId, Guid[] ProcedureIds, int Count = 4096, long? ExpectedRevision = null);
+public sealed record CommentEdit(string Address, string? Text);
+public sealed record SetCommentsRequest(Guid SessionId, Guid ProgramId, CommentEdit[] Comments, long ExpectedRevision);
+public sealed record DeclarationEdit(string Address, string Text);
+public sealed record SetDeclarationsRequest(Guid SessionId, Guid ProgramId, DeclarationEdit[] Declarations, long ExpectedRevision);
 public sealed record RenameProcedureRequest(Guid SessionId, Guid ProcedureId, string Name, long ExpectedRevision);
 public sealed record EditProcedureSignatureRequest(Guid SessionId, Guid ProcedureId, string Signature, long ExpectedRevision);
 public sealed record ProcedureDetailRequest(Guid SessionId, Guid ProcedureId, int Offset = 0, int Count = WireProtocol.MaximumChunkLength, long? ExpectedRevision = null);
