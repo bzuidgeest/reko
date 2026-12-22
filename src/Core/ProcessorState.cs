@@ -146,6 +146,40 @@ namespace Reko.Core
         /// <param name="sigCallee">The signature of the called procedure.</param>
         public abstract void OnAfterCall(FunctionType? sigCallee);
 
+        /// <summary>
+        /// Express inherited stack slots and register offsets relative to the
+        /// callee's entry SP, after the call has pushed its return address.
+        /// </summary>
+        public void RebaseStack(Identifier sp)
+        {
+            if (!linearDerived.TryGetValue(Architecture.StackRegister, out var current) ||
+                !GetStackOffset(current, out int delta))
+            {
+                stackState.Clear();
+                foreach (var reg in new List<RegisterStorage>(linearDerived.Keys))
+                {
+                    if (GetStackOffset(linearDerived[reg], out _))
+                        linearDerived.Remove(reg);
+                }
+                return;
+            }
+
+            var m = new ExpressionEmitter();
+            Expression Rebase(Expression value)
+            {
+                if (GetStackOffset(value, out int offset))
+                    return m.IAddS(sp, offset - delta);
+                return value;
+            }
+
+            var slots = new SortedList<int, Expression>(stackState);
+            stackState.Clear();
+            foreach (var slot in slots)
+                stackState.Add(slot.Key - delta, Rebase(slot.Value));
+            foreach (var reg in new List<RegisterStorage>(linearDerived.Keys))
+                linearDerived[reg] = Rebase(linearDerived[reg]);
+        }
+
         private bool IsStackRegister(Expression ea)
         {
             return

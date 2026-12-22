@@ -64,6 +64,7 @@ namespace Reko.Scanning
         /// <inheritdoc/>
         public override void Process()
         {
+            var original = Block.Procedure;
             var movedBlocks = new HashSet<Block>();
             var stack = new Stack<IEnumerator<Block>>();
             stack.Push(new Block[] { Block }.Cast<Block>().GetEnumerator());
@@ -97,6 +98,14 @@ namespace Reko.Scanning
                 }
                 if (b.Succ.Count > 0)
                     stack.Push(b.Succ.GetEnumerator());
+            }
+            // Only inherit stack effects if the promoted code actually shares
+            // the old return path. Incoming tail calls use these values below.
+            if (!ProcNew.Signature.ParametersValid &&
+                movedBlocks.Any(b => b.Succ.Contains(original.ExitBlock)))
+            {
+                ProcNew.Signature.StackDelta = original.Signature.StackDelta;
+                ProcNew.Signature.FpuStackDelta = original.Signature.FpuStackDelta;
             }
             foreach (var b in movedBlocks)
             {

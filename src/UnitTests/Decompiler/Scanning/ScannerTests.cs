@@ -414,6 +414,65 @@ namespace Reko.UnitTests.Decompiler.Scanning
         }
 
         [Test]
+        public void Scanner_RealModeCallerFrameSurvivesPushDs()
+        {
+            BuildX86RealTest(m =>
+            {
+                m.i86();
+                m.Mov(m.ax, 0x6D32);
+                m.Mov(m.ds, m.ax);
+                m.Push(m.ax);
+                m.Push(m.dx);
+                m.Push(m.ax);
+                m.Mov(m.bp, m.sp);
+                m.Call("draw");
+                m.Add(m.sp, 6);
+                m.Ret();
+                m.Label("draw");
+                m.Push(m.bx);
+                m.Push(m.ds);
+                m.Pop(m.ds);
+                m.Db(0xAA);  // stosb advances DI by a signed byte stride.
+                m.Add(m.di, m.MemW(Registers.bp, 2));
+                m.Pop(m.bx);
+                m.Ret();
+            });
+
+            scan.ScanImage();
+
+            var draw = program.Procedures.Values.Last();
+            Assert.AreEqual(2, program.Procedures.Count);
+            Assert.AreEqual(1, draw.ExitBlock.Pred.Count);
+        }
+
+        [TestCase(false, 0)]
+        [TestCase(true, 2)]
+        public void Scanner_PromotedBlockInheritsStackDeltaOnlyWithReturn(bool returns, int expectedDelta)
+        {
+            BuildX86RealTest(m =>
+            {
+                m.i86();
+                m.Call("first");
+                m.Call("shared");  // Promote the branch target to a procedure.
+                m.Ret();
+                m.Label("first");
+                m.Db(0x74, 0x01);  // jz shared
+                m.Ret();
+                m.Label("shared");
+                if (returns)
+                    m.Ret();
+                else
+                    m.Db(0xEB, 0xFE);  // jmp $ (never returns)
+            });
+
+            scan.ScanImage();
+
+            var shared = program.Procedures[Address.SegPtr(0x0C00, 10)];
+            Assert.AreEqual(returns, shared.ExitBlock.Pred.Count != 0);
+            Assert.AreEqual(expectedDelta, shared.Signature.StackDelta);
+        }
+
+        [Test]
         public void Scanner_RepeatUntilBlock()
         {
             BuildX86RealTest(m =>

@@ -86,6 +86,25 @@ namespace Reko.UnitTests.Core
         }
 
         [Test]
+        public void ProcState_CalleeSaveDoesNotOverwriteCallerArgument()
+        {
+            var state = new TestProcessorState(arch);
+            var bp = new RegisterStorage("bp", 43, 0, PrimitiveType.Ptr32);
+            var stride = Constant.Word16(40);
+            state.SetValueEa(m.ISubS(idSp, 4), stride);
+            state.SetValue(bp, m.ISubS(idSp, 14));
+            state.SetValue(idSp, m.ISubS(idSp, 16));
+
+            state.RebaseStack(idSp);
+            var selector = Constant.Create(PrimitiveType.SegmentSelector, 0x6D32);
+            state.SetValueEa(m.ISubS(idSp, 4), selector);
+
+            Assert.AreEqual("sp + 2<i32>", state.GetValue(bp).ToString());
+            Assert.AreSame(stride, state.GetStackValue(12));
+            Assert.AreSame(selector, state.GetStackValue(-4));
+        }
+
+        [Test]
         public void ProcState_ReadConstantFromReadOnlyMemory()
         {
             Given_32bit_SegmentMap();

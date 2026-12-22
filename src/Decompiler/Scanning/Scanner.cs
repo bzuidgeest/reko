@@ -376,8 +376,6 @@ namespace Reko.Scanning
                 {
                     if (procDest == proc)
                     {
-                        proc.Signature.StackDelta = block.Procedure.Signature.StackDelta;
-                        proc.Signature.FpuStackDelta = block.Procedure.Signature.FpuStackDelta;
                         var wi = CreatePromoteWorkItem(addrDest, block, procDest);
                         procQueue.Enqueue(PriorityBlockPromote, wi);
                     }
@@ -702,6 +700,7 @@ namespace Reko.Scanning
             st.InstructionPointer = addr;
             st.OnProcedureEntered(addr);
             var sp = proc.Frame.EnsureRegister(Program.Architecture.StackRegister);
+            st.RebaseStack(sp);
             st.SetValue(sp, proc.Frame.FramePointer);
             SetAssumedRegisterValues(addr, st);
         }
