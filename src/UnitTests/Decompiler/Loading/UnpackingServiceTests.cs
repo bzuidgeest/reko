@@ -112,6 +112,49 @@ namespace Reko.UnitTests.Decompiler.Loading
             Assert.IsInstanceOf<TestImageLoader>(loader);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Upsvc_DetectedPackerWithoutUnpackerFails(bool emptyDefinition)
+        {
+            sc.AddService<IConfigurationService>(cfgSvc.Object);
+            if (emptyDefinition)
+                cfgSvc.Setup(c => c.GetImageLoader("MissingPacker")).Returns(new LoaderDefinition());
+            var service = new UnpackingService(sc);
+            service.Signatures.Add(new ImageSignature { Name = "MissingPacker", EntryPointPattern = "1234" });
+            var original = new NullImageLoader(sc, ImageLocation.FromUri("file:packed.exe"), new byte[] { 0x12, 0x34 });
+
+            var ex = Assert.Throws<InvalidOperationException>(() => service.FindUnpackerBySignature(original, 0));
+
+            StringAssert.Contains("MissingPacker", ex.Message);
+            StringAssert.Contains("no unpacker is available", ex.Message);
+        }
+
+        [Test]
+        public void Upsvc_DetectedPackerWithBrokenUnpackerFails()
+        {
+            sc.AddService<IConfigurationService>(cfgSvc.Object);
+            cfgSvc.Setup(c => c.GetImageLoader("BrokenPacker"))
+                .Returns(new LoaderDefinition { Type = typeof(string) });
+            var service = new UnpackingService(sc);
+            service.Signatures.Add(new ImageSignature { Name = "BrokenPacker", EntryPointPattern = "1234" });
+            var original = new NullImageLoader(sc, ImageLocation.FromUri("file:packed.exe"), new byte[] { 0x12, 0x34 });
+
+            var ex = Assert.Throws<InvalidOperationException>(() => service.FindUnpackerBySignature(original, 0));
+
+            StringAssert.Contains("BrokenPacker", ex.Message);
+            Assert.IsNotNull(ex.InnerException);
+        }
+
+        [Test]
+        public void Upsvc_NoMatchingSignaturePreservesOriginalLoader()
+        {
+            var service = new UnpackingService(sc);
+            service.Signatures.Add(new ImageSignature { Name = "OtherPacker", EntryPointPattern = "5678" });
+            var original = new NullImageLoader(sc, ImageLocation.FromUri("file:plain.exe"), new byte[] { 0x12, 0x34 });
+
+            Assert.AreSame(original, service.FindUnpackerBySignature(original, 0));
+        }
+
         [Test]
         public void Upsvc_Match()
         {

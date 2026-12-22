@@ -111,8 +111,10 @@ namespace Reko.Loading
         /// </summary>
         /// <param name="loader">Raw image loader.</param>
         /// <param name="entryPointOffset">Offset of the program entry point.</param>
-        /// <returns>If an unpacker was found, returns a new wrapping ImageLoader. Otherwise 
-        /// the original loader is returned.</returns>
+        /// <returns>If an unpacker was found, returns a new wrapping ImageLoader. If no
+        /// signature matches, the original loader is returned.</returns>
+        /// <exception cref="InvalidOperationException">A signature matched, but its
+        /// unpacker is unavailable or could not be created.</exception>
         public ProgramImageLoader FindUnpackerBySignature(ProgramImageLoader loader, uint entryPointOffset)
         {
             var listener = Services.RequireService<IDecompilerEventListener>();
@@ -128,14 +130,23 @@ namespace Reko.Loading
             var le = Services.RequireService<IConfigurationService>().GetImageLoader(signature.Name);  //$REVIEW: all of themn?
             if (le is null || (le.Type is null && le.TypeName is null))
             {
-                Debug.Print("Signature of '{0}' recognized, but no loader is available for it.", signature.Name);
-                return loader;
+                throw new InvalidOperationException(
+                    $"Packing signature '{signature.Name}' detected, but no unpacker is available.");
             }
-            var unpacker = Loader.CreateOuterImageLoader<ProgramImageLoader>(Services, le.Type, le.TypeName, loader);
+            ProgramImageLoader unpacker;
+            try
+            {
+                unpacker = Loader.CreateOuterImageLoader<ProgramImageLoader>(Services, le.Type, le.TypeName, loader);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"Packing signature '{signature.Name}' detected, but its unpacker could not be created.", ex);
+            }
             if (unpacker is null)
             {
-                listener.Warn("Unable to create loader for '{0}'.", signature.Name);
-                return loader;
+                throw new InvalidOperationException(
+                    $"Packing signature '{signature.Name}' detected, but its unpacker could not be created.");
             }
             listener.Info("Using loader for '{0}'.", signature.Name);
             unpacker.Argument = le.Argument;

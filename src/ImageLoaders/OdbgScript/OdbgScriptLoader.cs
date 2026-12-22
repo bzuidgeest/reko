@@ -82,23 +82,36 @@ namespace Reko.ImageLoaders.OdbgScript
             this.scriptInterpreter.Debugger = this.debugger;
             emu.InstructionPointer = ep.Address;
             emu.BeforeStart += emu_BeforeStart;
-            emu.ExceptionRaised += emu_ExceptionRaised;
+            Exception? emulationFailure = null;
+            emu.ExceptionRaised += (_, e) => emulationFailure = e.Exception;
 
             var stackSeg = envEmu.InitializeStack(emu, ep.ProcessorState!);
-            scriptInterpreter.Script = LoadScript(scriptInterpreter.Host, Argument!);
-            emu.Start();
-            envEmu.TearDownStack(stackSeg);
+            try
+            {
+                scriptInterpreter.Script = LoadScript(scriptInterpreter.Host, Argument!);
+                emu.Start();
+            }
+            finally
+            {
+                envEmu.TearDownStack(stackSeg);
+            }
+
+            if (emulationFailure is not null)
+                throw new InvalidOperationException(
+                    $"Unpacking script '{Argument}' failed at {emu.InstructionPointer}: {emulationFailure.Message}",
+                    emulationFailure);
+
+            var symEntry = this.scriptInterpreter.Host.OriginalEntryPoint;
+            if (symEntry is null)
+                throw new InvalidOperationException(
+                    $"Unpacking script '{Argument}' stopped at {emu.InstructionPointer} without establishing the original entry point.");
 
             foreach (var ic in envEmu.InterceptedCalls)
             {
                 program.InterceptedCalls.Add(ic.Key, ic.Value);
             }
-            var symEntry = this.scriptInterpreter.Host.OriginalEntryPoint;
-            if (symEntry is not null)
-            {
-                program.ImageSymbols[symEntry.Address] = symEntry;
-                program.EntryPoints[symEntry.Address] = symEntry;
-            }
+            program.ImageSymbols[symEntry.Address] = symEntry;
+            program.EntryPoints[symEntry.Address] = symEntry;
             return program;
         }
 
@@ -133,10 +146,6 @@ namespace Reko.ImageLoaders.OdbgScript
             {
                 return parser.ParseScript();
             }
-        }
-
-        private void emu_ExceptionRaised(object? sender, EventArgs e)
-        {
         }
 
         private void emu_BeforeStart(object? sender, EventArgs e)

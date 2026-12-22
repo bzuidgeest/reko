@@ -1,9 +1,18 @@
 ; Reko OllyDbg script for unpacking files packed with LzExe 0.91
 
 var selector
+var entry_byte
 
 ; Run until the retf that calls the unpacker and step into the retf
+; Variant (3) saves AX first, moving the retf from 002A to 002B.
+mov entry_byte,[cs:000E],1
+cmp entry_byte,50
+je saved_ax
 bp cs:002A
+jmp enter_unpacker
+saved_ax:
+bp cs:002B
+enter_unpacker:
 run
 sti
 
