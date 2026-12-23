@@ -211,6 +211,23 @@ namespace Reko.Core.Output
             };
         }
 
+        private bool HasFieldAt(Address end)
+        {
+            if (end.Selector.HasValue)
+            {
+                if (!program.SegmentMap.TryFindSegment(end, out var segment))
+                    return false;
+                var type = segment.Identifier is not null &&
+                    program.TypeStore.TryGetTypeVariable(segment.Identifier, out var tv) &&
+                    tv.Class.DataType is StructureType inferred ? inferred : segment.Fields;
+                return type.Fields.AtOffset(end - segment.Address) is not null;
+            }
+            var globals = program.TypeStore.TryGetTypeVariable(program.Globals, out var tvGlobals)
+                ? tvGlobals.DataType : program.Globals.DataType;
+            var structure = globals?.ResolveAs<PointerType>()?.Pointee.ResolveAs<StructureType>();
+            return structure?.Fields.AtOffset((long) end.ToLinear()) is not null;
+        }
+
         private int EstimateArrayLength(ArrayType array)
         {
             var dc = services.RequireService<IEventListener>();
@@ -224,23 +241,29 @@ namespace Reko.Core.Output
             }
 
             var range = $"Possible array indices {window.Low}–{window.High} (element size {width} B).";
+            var extent = (window.High + 1L) * width;
+            var end = address + extent;
+            bool counted = window.Table is null && window.CountedPrefix == window.High + 1 &&
+                HasFieldAt(end);
+            var element = array.ElementType.ResolveAs<PrimitiveType>();
+            // A complete prefix needs independent boundary evidence. Leave
+            // the unsized type intact even when emitting an initializer.
+            if (window.Prefix == window.High + 1 &&
+                (counted || window.Table is Address next && next - address == extent) &&
+                element is not null && (element.IsIntegral || counted && element.BitSize == 8) &&
+                rdr.IsValidOffset(rdr.Offset + extent - 1))
+            {
+                var evidence = counted ? "counted loop and adjacent field" : "references and adjacent jump table";
+                dc.Info(location, $"{range} Estimated length {window.High + 1} based on {evidence} at {window.Table ?? end}.");
+                if (showAddressInComment)
+                    formatter.Write(" (estimated length {0} from {1})", window.High + 1, evidence);
+                else
+                    formatter.Write("/* estimated length {0} from {1} */", window.High + 1, evidence);
+                return window.High + 1;
+            }
             if (window.Table is Address table)
             {
                 var distance = table - address;
-                var extent = (window.High + 1L) * width;
-                // Only emit a full initializer when a separate object corroborates
-                // the end. Never propagate the estimate back into the type store.
-                if (window.Prefix == window.High + 1 && distance == extent &&
-                    array.ElementType.ResolveAs<PrimitiveType>() is { IsIntegral: true } &&
-                    rdr.IsValidOffset(rdr.Offset + extent - 1))
-                {
-                    dc.Info(location, $"{range} Estimated length {window.High + 1} based on the adjacent jump table at {table}.");
-                    if (showAddressInComment)
-                        formatter.Write(" (estimated length {0} from references and adjacent jump table)", window.High + 1);
-                    else
-                        formatter.Write("/* estimated length {0} from references and adjacent jump table */", window.High + 1);
-                    return window.High + 1;
-                }
                 if (distance > extent && distance % width == 0)
                     range += $" Up to {distance / width} elements fit before the jump table at {table}.";
                 else if (distance < extent)

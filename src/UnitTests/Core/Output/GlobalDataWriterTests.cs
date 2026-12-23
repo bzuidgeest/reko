@@ -182,6 +182,22 @@ char g_b1004 = 'H'; // 00001004
             Assert.That(listener.LastDiagnostic, Does.Contain("indices 2–8").And.Contain("Exact length unknown"));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GdwCountedWordArrayRequiresMatchingBoundary(bool conflicting)
+        {
+            Given_Memory(0x1000);
+            Given_Globals(Given_Field(0x1008, PrimitiveType.UInt16));
+            var address = Address.Ptr32(0x1000);
+            program.RecordCountedArrayAccess(address, 2, 4);
+            if (conflicting)
+                program.RecordArrayAccess(address, 2, 5, 5);
+            var text = new StringWriter();
+            new GlobalDataWriter(program, new TextFormatter(text), false, false, sc)
+                .WriteGlobalVariable(address, new ArrayType(PrimitiveType.UInt16, 0), "words");
+            Assert.That(text.ToString().Contains("estimated length 4"), Is.EqualTo(!conflicting));
+        }
+
         [TestCase(6, "Exact length unknown")]
         [TestCase(8, "overlaps the jump table")]
         public void GdwSparseOrConflictingReferencePreventsEstimate(int index, string expected)

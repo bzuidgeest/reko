@@ -292,6 +292,7 @@ namespace Reko.Analysis
                             ssa.Procedure.ControlGraph,
                             ssa.Procedure.EntryBlock));
                     liv.Find();
+                    CountedPointerAccess.Record(Program, liv.Contexts.Values);
 
                     foreach (var de in liv.Contexts)
                     {

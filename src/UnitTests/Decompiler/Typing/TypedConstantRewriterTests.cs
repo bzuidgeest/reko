@@ -106,6 +106,27 @@ namespace Reko.UnitTests.Decompiler.Typing
             Assert.That(log.LastDiagnostic, Does.Contain("Selector 1234 has no known segment"));
         }
 
+        [Test]
+        public void Tcr_VideoMemoryPointerPreservesAddressTypeAndOffset()
+        {
+            var log = Given_DosRewriter();
+            var addr = Address.SegPtr(0xA000, 0x1234);
+            var pointer = tcr.Rewrite(addr, null, null);
+            Assert.That(pointer.ToString(), Is.EqualTo("&egaVgaMemory[0x1234<16>]"));
+            Assert.That(pointer.DataType, Is.EqualTo(addr.DataType));
+            Assert.That(log.LastDiagnostic, Is.Null);
+            Assert.That(program.SegmentMap.Segments.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Tcr_UnknownPointerSelectorStillWarns()
+        {
+            var log = Given_DosRewriter();
+            var addr = Address.SegPtr(0x1234, 5);
+            Assert.That(tcr.Rewrite(addr, null, null), Is.EqualTo(addr));
+            Assert.That(log.LastDiagnostic, Does.Contain("Selector 1234 has no known segment"));
+        }
+
         [TestCase(0x1A)]
         [TestCase(0x1B)]
         public void Tcr_ImageBytesTakePrecedenceOverSystemMemory(int offset)

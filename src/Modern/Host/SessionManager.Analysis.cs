@@ -517,7 +517,7 @@ public sealed partial class SessionManager
     });
 
     private static (ByteMemoryArea Memory, ulong Offset, ulong SegmentOffset, ulong Remaining) StoredBytes(
-        Reko.Core.Program program, Address address)
+        Reko.Core.Program program, Address address, bool allowEmpty = false)
     {
         if (!program.SegmentMap.TryFindSegment(address, out var segment))
             throw new RequestException("InvalidAddress", "The address is not in a mapped memory region.");
@@ -526,7 +526,11 @@ public sealed partial class SessionManager
         var offset = address.ToLinear() - memory.BaseAddress.ToLinear();
         var segmentOffset = address.ToLinear() - segment.Address.ToLinear();
         if (offset >= (ulong) memory.Bytes.Length || segmentOffset >= segment.ContentSize)
+        {
+            if (allowEmpty)
+                return (memory, offset, segmentOffset, 0);
             throw new RequestException("InvalidAddress", "No stored bytes exist at this address.");
+        }
         var remaining = Math.Min((ulong) memory.Bytes.Length - offset,
             (ulong) segment.ContentSize - segmentOffset);
         return (memory, offset, segmentOffset, remaining);
@@ -534,7 +538,9 @@ public sealed partial class SessionManager
 
     private static MemoryChunk ReadMemory(Session session, Reko.Core.Program program, Address address, int count)
     {
-        var (memory, offset, segmentOffset, remaining) = StoredBytes(program, address);
+        var (memory, offset, segmentOffset, remaining) = StoredBytes(program, address, allowEmpty: true);
+        if (remaining == 0)
+            return new(address.ToString(), [], null, session.Info.Revision, [], null, []);
         var length = (int) Math.Min((ulong) count, remaining);
         if (length == 0)
             throw new RequestException("InvalidAddress", "No stored bytes exist at this address.");
@@ -568,6 +574,8 @@ public sealed partial class SessionManager
             : program.Architectures.TryGetValue(request.Architecture, out var alternate) ? alternate
             : throw new RequestException("UnknownArchitecture", $"The program has no {request.Architecture} architecture.");
         var bytes = ReadMemory(session, program, address, 4096);
+        if (bytes.Bytes.Length == 0)
+            return new DisassemblyPage([], null, session.Info.Revision);
         if (!program.TryCreateImageReader(architecture, address, bytes.Bytes.Length, out var reader))
             throw new RequestException("InvalidAddress", "Cannot create an instruction reader at this address.");
         var flags = (request.PcRelative ? Reko.Core.Machine.MachineInstructionRendererFlags.ResolvePcRelativeAddress : 0)

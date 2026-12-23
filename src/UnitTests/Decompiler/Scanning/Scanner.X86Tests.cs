@@ -134,6 +134,63 @@ namespace Reko.UnitTests.Decompiler.Scanning
             return text.ToString();
         }
 
+        private void AnalyzeCountedPointers(byte count, byte increment = 0x43)
+        {
+            byte[] bytes =
+            [
+                0xB8, 0, 0x0C, 0x8E, 0xC0,  // mov ax,0C00h / mov es,ax
+                0xBB, 0x20, 0,              // mov bx,20h
+                0xBE, 0x24, 0,              // mov si,24h
+                0xBF, 0x28, 0,              // mov di,28h
+                0xB9, count, 0,             // mov cx,count
+                0x26, 0x8A, 0x07,           // mov al,es:[bx]
+                0x26, 0x02, 0x04,           // add al,es:[si]
+                0x26, 0x88, 0x05,           // mov es:[di],al
+                increment, 0x46, 0x47,      // inc bx / inc si / inc di
+                0xE2, 0xF2, 0xC3,           // loop / ret
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
+            ];
+            BuildTest16(m => m.Db(bytes));
+            var listener = new FakeDecompilerEventListener();
+            sc.AddService<IDecompilerEventListener>(listener);
+            sc.AddService<IEventListener>(listener);
+            var project = new Project { Programs = { program } };
+            new Reko.Analysis.DataFlowAnalysis(program, new DynamicLinker(project, program, listener), sc).AnalyzeProgram();
+            sc.RemoveService(typeof(IEventListener));
+        }
+
+        [TestCase(0x20)]
+        [TestCase(0x24)]
+        [TestCase(0x28)]
+        public void CountedPointers_BothSourcesAndDestinationHaveTheSameExtent(int offset)
+        {
+            AnalyzeCountedPointers(4);
+            var start = Address.SegPtr(0x0C00, (uint) offset);
+            program.AddGlobalField(start + 4, PrimitiveType.Byte, "next");
+            var output = RenderKeys(start, PrimitiveType.Byte, out var diagnostic);
+            Assert.That(diagnostic, Does.Contain("Estimated length 4"));
+            Assert.That(output, Does.Contain("counted loop and adjacent field"));
+        }
+
+        [Test]
+        public void CountedPointers_GapDoesNotEstablishLength()
+        {
+            AnalyzeCountedPointers(3);
+            var start = Address.SegPtr(0x0C00, 0x20);
+            program.AddGlobalField(start + 4, PrimitiveType.Byte, "next");
+            RenderKeys(start, PrimitiveType.Byte, out var diagnostic);
+            Assert.That(diagnostic, Does.Contain("indices 0–2").And.Contain("Exact length unknown"));
+        }
+
+        [TestCase(0, 0x43)]   // LOOP wraps when initialized with zero.
+        [TestCase(4, 0x4B)]   // DEC BX walks backwards.
+        public void CountedPointers_RejectUnsupportedWalks(byte count, byte update)
+        {
+            AnalyzeCountedPointers(count, update);
+            RenderKeys(Address.SegPtr(0x0C00, 0x20), PrimitiveType.Byte, out var diagnostic);
+            Assert.That(diagnostic, Does.Contain("No bounded references"));
+        }
+
         [Test]
         public void CountedSearch_PartialScanDoesNotSizeArray()
         {

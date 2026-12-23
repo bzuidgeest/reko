@@ -136,8 +136,10 @@ namespace Reko.Typing
         public Expression Rewrite(Address addr, Expression? basePtr, DataType? dtResult)
         {
             this.dtResult = dtResult;
-            if (dtResult is not null && ResolvePlatformMemory(addr, dtResult) is Expression fieldAccess)
-                return fieldAccess;
+            // A bare pointer (e.g. a memcpy argument) designates the first byte
+            // without reading it. Preserve its original address type.
+            if (ResolvePlatformMemory(addr, dtResult ?? PrimitiveType.Byte) is Expression fieldAccess)
+                return Dereferenced ? fieldAccess : m.AddrOf(addr.DataType, fieldAccess);
             if (addr.Selector.HasValue)
             {
                 if (!TryGetIdentifierForSelector(addr.Selector.Value, out Identifier? segId))

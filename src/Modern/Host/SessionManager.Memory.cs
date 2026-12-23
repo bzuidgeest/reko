@@ -538,16 +538,15 @@ public sealed partial class SessionManager
         var session = FindSession(request.SessionId);
         var program = FindProgram(session, EnsureCurrentStage(session), request.ProgramId);
         var address = ParseAddress(program, request.Address);
-        if (!program.SegmentMap.TryFindSegment(address, out var segment) || segment.MemoryArea is not ByteMemoryArea memory)
-            throw new RequestException("UnsupportedMemory", "Visualizers require a byte-addressable memory region.");
-        var remaining = Math.Min(segment.EndAddress - address, memory.BaseAddress + memory.Bytes.Length - address);
-        var length = (int) Math.Min(request.Length, remaining);
-        if (length <= 0)
-            throw new RequestException("InvalidAddress", "No stored bytes exist at this address.");
+        // A shared DOS image can exceed the range of a single segment offset.
+        var (memory, _, _, remaining) = StoredBytes(program, address, allowEmpty: true);
+        if (remaining == 0)
+            return new Visualization(address.ToString(), [], [], null);
+        var length = (int) Math.Min((ulong) request.Length, remaining);
         var colors = visualizer.RenderBuffer(program, memory, address, length, null);
         var annotations = visualizer.RenderAnnotations(program, address, length, null)
             .Select(item => new VisualAnnotationInfo(item.Address.ToString(), item.Text, item.Address - address)).ToArray();
-        return new Visualization(address.ToString(), colors, annotations, length < remaining ? (address + length).ToString() : null);
+        return new Visualization(address.ToString(), colors, annotations, (ulong) length < remaining ? (address + length).ToString() : null);
     });
 
     private sealed class PartsRenderer(Reko.Core.Program program) : MachineInstructionRenderer

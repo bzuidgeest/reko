@@ -422,13 +422,26 @@ namespace Reko.Core
 
         // A window describes possible accesses, never the declared array length.
         // Keep different views of the same storage separate by element width.
-        internal readonly Dictionary<(Address Base, int Width), (int Low, int High, Address? Table, int Prefix)> ArrayWindows = new();
+        internal readonly Dictionary<(Address Base, int Width), (int Low, int High, Address? Table, int Prefix, int CountedPrefix)> ArrayWindows = new();
 
         /// <summary>
         /// Combine inclusive index ranges from references to a common global base.
         /// An independently validated following jump table is a candidate boundary.
         /// </summary>
         public void RecordArrayAccess(Address address, int width, int low, int high, Address? followingTable = null)
+            => RecordArrayAccess(address, width, low, high, followingTable, 0);
+
+        /// <summary>
+        /// Record an uninterrupted sequence of accesses under a fixed loop count.
+        /// The count alone does not establish a declaration boundary.
+        /// </summary>
+        public void RecordCountedArrayAccess(Address address, int width, int count)
+        {
+            if (count > 0)
+                RecordArrayAccess(address, width, 0, count - 1, null, count);
+        }
+
+        private void RecordArrayAccess(Address address, int width, int low, int high, Address? followingTable, int countedPrefix)
         {
             if (width <= 0 || low < 0 || high < low || high == int.MaxValue)
                 return;
@@ -444,7 +457,7 @@ namespace Reko.Core
                 if (previous.Table is Address table && (followingTable is null || table < followingTable.Value))
                     followingTable = table;
             }
-            ArrayWindows[key] = (low, high, followingTable, prefix);
+            ArrayWindows[key] = (low, high, followingTable, prefix, Math.Max(countedPrefix, previous.CountedPrefix));
         }
 
         /// <summary>
