@@ -613,6 +613,7 @@ namespace Reko
 		{
 			if (Project is null || Project.Programs.Count == 0)
 				throw new InvalidOperationException("Programs must be loaded first.");
+            Project.FireScriptEvent(ScriptEvent.OnProgramInitializingMemory);
             Project.FireScriptEvent(ScriptEvent.OnProgramDecompiling);
             SignatureResults.Clear();
             var libraries = new Dictionary<string, FlirtLibrary>();

@@ -36,5 +36,7 @@ namespace Reko.Core.Scripts
         /// written.
         /// </summary>
         OnProgramDecompiled,
+        /// <summary>Fired before decompilation callbacks and scanning to populate the analysis image.</summary>
+        OnProgramInitializingMemory,
     }
 }

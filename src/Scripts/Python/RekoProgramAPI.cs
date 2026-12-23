@@ -25,6 +25,7 @@ using Reko.Core.Types;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Linq;
 
 namespace Reko.Scripts.Python
@@ -52,6 +53,51 @@ namespace Reko.Scripts.Python
             if (TryConvertAddress(sAddr, out var addr))
                 return addr;
             throw new ArgumentException($"Failed to parse address: {sAddr}.");
+        }
+
+        internal bool InitializingMemory { get; set; }
+
+        public string ProgramPath => Path.GetFullPath(program.Location.FilesystemPath);
+
+        private Memory<byte> Destination(Address addr, long length)
+        {
+            if (!InitializingMemory)
+                throw new InvalidOperationException("Memory writes require the program_initializing_memory event.");
+            if (!program.SegmentMap.TryFindSegment(addr, out var segment) ||
+                segment.MemoryArea is not ByteMemoryArea area)
+                throw new ArgumentException($"No byte-addressable segment at {addr}.");
+            // Real-mode segments can share a memory area larger than 64 KiB.
+            var offset = addr - area.BaseAddress;
+            if (length < 0 || offset < 0 || length > area.Bytes.LongLength - offset ||
+                length > segment.Size - (addr - segment.Address) ||
+                (length > 0 && addr + (length - 1) - addr != length - 1))
+                throw new ArgumentOutOfRangeException(nameof(length), $"Cannot fit {length} bytes at {addr} in {segment.Name}.");
+            return area.Bytes.AsMemory((int) offset, (int) length);
+        }
+
+        public int WriteBytes(Address addr, IEnumerable<byte> data)
+        {
+            var bytes = data.ToArray();
+            bytes.AsSpan().CopyTo(Destination(addr, bytes.Length).Span);
+            return bytes.Length;
+        }
+
+        public int LoadFile(Address addr, string path, long offset, long? length)
+        {
+            var file = Path.GetFullPath(path, Path.GetDirectoryName(ProgramPath)!);
+            using var input = File.OpenRead(file);
+            if (offset < 0 || offset > input.Length)
+                throw new ArgumentOutOfRangeException(nameof(offset), $"Invalid offset in {file}.");
+            var count = length ?? (input.Length - offset);
+            if (count < 0 || count > input.Length - offset)
+                throw new ArgumentOutOfRangeException(nameof(length), $"Invalid byte range in {file}.");
+            var destination = Destination(addr, count);
+            input.Position = offset;
+            // A short read must leave the original bytes intact.
+            var bytes = new byte[destination.Length];
+            input.ReadExactly(bytes);
+            bytes.AsSpan().CopyTo(destination.Span);
+            return bytes.Length;
         }
 
         public byte ReadByte(Address addr)

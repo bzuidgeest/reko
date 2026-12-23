@@ -208,6 +208,28 @@ their configured endpoint and token.
   for future events and preserves existing results. Use **Actions > Restart**
   to run the load, scan and decompilation callbacks again as you advance.
   See **Console > Scripting** and **Diagnostics** for output and errors.
+- To populate the analysis image from external files, subscribe to
+  `program_initializing_memory`. It runs for each program before
+  `program_decompiling`, signature matching and the program scan.
+  For example, a DOS project can load a table and label a known entry point.
+
+  ```python
+  def initialize(program):
+      if program.path.lower().endswith("demo.exe"):
+          program.memory.load_file((0x1200, 0), "DATA/TABLE.BIN")
+          program.memory.load_file((0x1300, 0), "DATA/CODE.BIN", offset=16, length=512)
+          program.procedures[(0x1300, 0)] = "overlay_entry"
+
+  reko.on.program_initializing_memory += initialize
+  ```
+
+  Relative paths start in the directory containing the input binary.
+  `offset` selects the first file byte and omitting `length` reads to EOF.
+  For decoded data use `program.memory.write(address, data)`. Both calls
+  accept flat or segmented addresses, return the byte count and only
+  modify the in-memory image during this event. Each write must fit one
+  mapped byte-addressable segment. Unhandled initialization errors stop
+  the scan. Restart analysis after changing an external file.
 - **File > Open assembler file** assembles a source file for an architecture
   that provides an assembler; the dialog lists only those architectures. The
   default load address is `0C00:0000` for segmented architectures and `00100000`

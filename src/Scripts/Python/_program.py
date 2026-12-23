@@ -124,6 +124,14 @@ class Memory:
     def __init__(self, reko):
         self._reko = reko
 
+    def write(self, addr, data):
+        """Copy bytes into the analysis image during program_initializing_memory."""
+        return self._reko.WriteBytes(reko_address(self._reko, addr), bytes(data))
+
+    def load_file(self, addr, path, offset=0, length=None):
+        """Load a file or slice relative to the input binary. Return bytes loaded."""
+        return self._reko.LoadFile(reko_address(self._reko, addr), path, offset, length)
+
     def __getitem__(self, key):
         if isinstance(key, slice):
             if key.step is not None:
@@ -206,13 +214,19 @@ class Procedures(RekoDictBase):
         return addr_list_from_str_list(self._reko.GetProcedureAddresses())
 
 class Program:
-    __slots__ = '_comments', '_memory', '_globals', '_procedures'
+    __slots__ = '_reko', '_comments', '_memory', '_globals', '_procedures'
 
     def __init__(self, reko):
+        self._reko = reko
         self._comments = Comments(reko)
         self._memory = Memory(reko)
         self._globals = Globals(reko)
         self._procedures = Procedures(reko)
+
+    @property
+    def path(self):
+        """Absolute filesystem path of the input binary."""
+        return self._reko.ProgramPath
 
     @property
     def comments(self):

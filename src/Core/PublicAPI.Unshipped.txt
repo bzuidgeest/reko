@@ -7161,6 +7161,7 @@ Reko.Core.Scripts.ScriptError.ScriptError(string! fileName, System.Exception! ex
 Reko.Core.Scripts.ScriptEvent
 Reko.Core.Scripts.ScriptEvent.OnProgramDecompiled = 3 -> Reko.Core.Scripts.ScriptEvent
 Reko.Core.Scripts.ScriptEvent.OnProgramDecompiling = 1 -> Reko.Core.Scripts.ScriptEvent
+Reko.Core.Scripts.ScriptEvent.OnProgramInitializingMemory = 4 -> Reko.Core.Scripts.ScriptEvent
 Reko.Core.Scripts.ScriptEvent.OnProgramLoaded = 0 -> Reko.Core.Scripts.ScriptEvent
 Reko.Core.Scripts.ScriptEvent.OnProgramScanned = 2 -> Reko.Core.Scripts.ScriptEvent
 Reko.Core.Scripts.ScriptFile

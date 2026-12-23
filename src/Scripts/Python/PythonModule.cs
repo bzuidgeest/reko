@@ -78,7 +78,15 @@ namespace Reko.Scripts.Python
                 var programAPI = new RekoProgramAPI(program);
                 var programWrapper = pythonAPI.CreateProgramWrapper(
                     programAPI);
-                eventsAPI.FireEvent(@event, programWrapper);
+                programAPI.InitializingMemory = @event == ScriptEvent.OnProgramInitializingMemory;
+                try
+                {
+                    eventsAPI.FireEvent(@event, programWrapper);
+                }
+                finally
+                {
+                    programAPI.InitializingMemory = false;
+                }
             }
             catch (Exception ex)
             {
@@ -89,6 +97,9 @@ namespace Reko.Scripts.Python
                     engine);
                 eventListener.Error(scriptError);
                 DumpPythonStack(outputWriter, ex, engine);
+                // Do not start a scan with an incomplete external image.
+                if (@event == ScriptEvent.OnProgramInitializingMemory)
+                    throw;
             }
         }
 

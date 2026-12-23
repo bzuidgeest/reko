@@ -39,6 +39,7 @@ namespace Reko.Scripts.Python
         {
             events = new Dictionary<string, ScriptEvent>
             {
+                {"program_initializing_memory", ScriptEvent.OnProgramInitializingMemory},
                 {"program_loaded", ScriptEvent.OnProgramLoaded},
                 {"program_decompiling", ScriptEvent.OnProgramDecompiling},
                 {"program_scanned", ScriptEvent.OnProgramScanned},
